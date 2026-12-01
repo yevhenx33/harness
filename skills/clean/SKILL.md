@@ -102,8 +102,10 @@ rewriting, and external messages have separate authority.
 Act only on exact candidates covered by existing authority. Before each batch,
 refresh relevant identity, owner, active references, protected state, and
 recovery evidence; hold changed or unverifiable candidates. Check symlinks,
-mounts, and process references when relevant. Use the owner's supported
-operation; preserve unrelated work and recovery assets.
+mounts, and process references when relevant. Before retiring a path, check
+enabled timers, cron jobs, and enabled services or job configurations that can
+use it later. Resolve any references with their owners before removing the path.
+Use the owner's supported operation; preserve unrelated work and recovery assets.
 
 Never force-remove a worktree or discard dirty, untracked, unrelated, or
 unmerged work. For other force flags, pruning, or protection overrides, require

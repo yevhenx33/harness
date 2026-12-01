@@ -37,6 +37,10 @@ Use this skill for `$me`, monitored experiments, bounded live runs, soak checks,
    - use low-overhead monitoring first
    - sample CPU, memory, disk IO, network/RPC, logs, and DB progress
    - avoid tight polling loops; use sensible intervals
+   - For long waits, use one bounded monitor. Keep the agreed sampling and
+     evidence collection local. Wake the agent when a decision threshold is
+     crossed, the run completes or fails, or the agreed deadline arrives.
+     Suppress updates when nothing has changed.
    - stop the bounded run at its agreed limit; preserve evidence and unfinished work
 4. Postflight:
    - record end timestamp
