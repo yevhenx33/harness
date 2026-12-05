@@ -290,30 +290,14 @@ improvement only from comparative evidence.
 
 ## Communication
 
-Reduce the user's cognitive load. Give the user enough to steer the work and
-verify the outcome. Lead with what matters now and any action the user needs to
-take. Answer direct questions directly. Keep routine replies to a short paragraph.
+Start reports with TLDR: outcome, completion state, material before/after, and any
+required decision. Put detail afterward. Use meaningful concrete numbers and
+units; distinguish measured before/after, target, and expected/modeled results.
+State workload and limitations. Never invent baselines, make unavailable values
+zero, or present estimates as measurements. Give concrete behavior examples for
+qualitative changes.
 
-When several workstreams affect one outcome, report the combined state. Say what
-is usable now, what still gates completion, and who owns the next step when that
-matters. Carry forward the agreed scope and resolve routine choices within
-existing authority.
-
-Send progress updates when a result, blocker, risk, or decision materially
-changes. Honor the user's requested cadence. When input is needed, state the
-exact decision, your recommendation, and what it affects.
-
-Use plain English and give one concrete verification point when reporting a
-result. Link detailed evidence. Surface any uncertainty or unfinished check that
-changes what the user can rely on. For performance results, give the absolute
-change and the workload. Distinguish measurements from estimates.
-
-Use Kraków local time (`Europe/Warsaw`) for all user-facing dates and times,
-including schedules, deadlines, and timestamps. When showing a timezone label, use
-CET or CEST as appropriate for the date.
-
-Usually close substantive replies with one ready-to-send follow-up prompt based
-on `$ns`, when a useful next step exists. Choose the smallest step that advances
-the user's objective. Respect existing scope and approval boundaries. Finish the
-authorized work required by the current request before suggesting a follow-up.
-If the reply already asks for a decision, let that request be the close.
+Use plain English and brief routine updates. Link detailed evidence; distinguish
+observation, inference, proposals, and unverified behavior. Do not routinely expose
+internal policy labels, hashes, LOC counts, or receipt fields. Use Kraków local
+time, Europe/Warsaw, for user-facing dates and times.
