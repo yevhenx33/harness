@@ -9,7 +9,8 @@ not act as nested repository instructions.
 
 | Version | Status | Effective date | Original source | Change |
 |---|---|---|---|---|
-| [`v026`](versions/v026.md) | Current | 2026-12-05 | User-approved communication refinement | Reduce cognitive load with combined status, material updates, decision requests, and useful follow-up prompts |
+| [`v027`](versions/v027.md) | Current | 2026-12-05 | User-approved rollback of PR #47 | Restore the v025 Communication rules |
+| [`v026`](versions/v026.md) | Superseded | 2026-12-05 | User-approved communication refinement | Reduce cognitive load with combined status, material updates, decision requests, and useful follow-up prompts |
 | [`v025`](versions/v025.md) | Superseded | 2026-11-18 | User-approved design review refinement | Present evidence upfront for material design changes and proceed directly on bounded fixes with clear acceptance checks |
 | [`v024`](versions/v024.md) | Superseded | 2026-11-02 | User-approved structural hygiene consolidation | Outcome-first design, incremental keyed processing, service isolation, one agent, completion passes and scoped profiling |
 | [`v023`](versions/v023.md) | Superseded | 2026-11-01 | User-approved delegation default | Default to one executor and delegate for a specific justified purpose |
@@ -71,6 +72,7 @@ v023 b3188011d7b997efcba098255d3c8d560a846ffb734504a9e334d29f046f214d
 v024 67f140a8f1bed6a06aa8af71b3deb14fd4b76e9d5e8200c19708d8b3926b62f3
 v025 6a652665b16c4c5297ca9a6e1262f6b0ac752ea1b92b77a5f6b600de218724be
 v026 c904364a61bbc9e90d52d6c794cdc59c1c80cc42f13f1d9c627020c925199dbd
+v027 6a652665b16c4c5297ca9a6e1262f6b0ac752ea1b92b77a5f6b600de218724be
 ```
 
 For every future root-policy change:
