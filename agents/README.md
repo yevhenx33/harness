@@ -9,7 +9,8 @@ not act as nested repository instructions.
 
 | Version | Status | Effective date | Original source | Change |
 |---|---|---|---|---|
-| [`v025`](versions/v025.md) | Current | 2026-11-18 | User-approved design review refinement | Present evidence upfront for material design changes and proceed directly on bounded fixes with clear acceptance checks |
+| [`v026`](versions/v026.md) | Current | 2026-12-05 | User-approved communication refinement | Reduce cognitive load with combined status, material updates, decision requests, and useful follow-up prompts |
+| [`v025`](versions/v025.md) | Superseded | 2026-11-18 | User-approved design review refinement | Present evidence upfront for material design changes and proceed directly on bounded fixes with clear acceptance checks |
 | [`v024`](versions/v024.md) | Superseded | 2026-11-02 | User-approved structural hygiene consolidation | Outcome-first design, incremental keyed processing, service isolation, one agent, completion passes and scoped profiling |
 | [`v023`](versions/v023.md) | Superseded | 2026-11-01 | User-approved delegation default | Default to one executor and delegate for a specific justified purpose |
 | [`v022`](versions/v022.md) | Superseded | 2026-10-20 | User timezone preference | Use Kraków local time for all user-facing dates and times, including daylight-saving changes |
@@ -69,6 +70,7 @@ v022 515fe22182cb3a57a81bb393bed6b90464fabdbfbc4b47f8378d69ee2da9d7f4
 v023 b3188011d7b997efcba098255d3c8d560a846ffb734504a9e334d29f046f214d
 v024 67f140a8f1bed6a06aa8af71b3deb14fd4b76e9d5e8200c19708d8b3926b62f3
 v025 6a652665b16c4c5297ca9a6e1262f6b0ac752ea1b92b77a5f6b600de218724be
+v026 c904364a61bbc9e90d52d6c794cdc59c1c80cc42f13f1d9c627020c925199dbd
 ```
 
 For every future root-policy change:
