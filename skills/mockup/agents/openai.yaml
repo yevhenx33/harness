@@ -1,0 +1,4 @@
+interface:
+  display_name: "Mockup"
+  short_description: "Prototype shape before production code."
+  default_prompt: "Use $mockup to prototype a UI, API, schema, fixture, or dashboard shape before production implementation."

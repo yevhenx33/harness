@@ -24,7 +24,22 @@ montecarlo
 solve-from-first-principles
 tiered-reasoning
 
+excalidraw
+mockup
+web-perf
+
 [project]
-vector
 blueprint-methods
 experience-backward-product-design
+rpc-router
+
+[cloudflare]
+agents-sdk
+cloudflare-email-service
+cloudflare-one
+cloudflare-one-migrations
+durable-objects
+sandbox-sdk
+turnstile-spin
+workers-best-practices
+wrangler
