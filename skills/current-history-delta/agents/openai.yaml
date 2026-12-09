@@ -1,4 +1,4 @@
 interface:
   display_name: "Current History Delta"
-  short_description: "Build bounded WebSocket rollups without chart churn."
-  default_prompt: "Use the Current + Selected History + Delta Stream model to preserve chart identity, bound retained state, and verify WebSocket updates end to end."
+  short_description: "Build bounded Protobuf and gRPC updates without chart churn."
+  default_prompt: "Use the Current + Selected History + Delta Stream model with Protobuf, gRPC, and gRPC-Web for browsers. Apply incremental updates to active consumer state without caching or accumulating state. Verify streaming updates end to end with checks appropriate to the consumer runtime."
