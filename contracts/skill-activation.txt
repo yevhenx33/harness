@@ -13,6 +13,7 @@ dst
 me
 latency-optimization
 current-history-delta
+anchor-rpc-witness
 github
 structural-factorization
 atomic-inversion-brutalism
@@ -20,6 +21,9 @@ rubik
 deep-review
 scrutiny
 effective-writing
+attention-weighted-narrative
+audience-expertise
+ns
 montecarlo
 solve-from-first-principles
 tiered-reasoning
