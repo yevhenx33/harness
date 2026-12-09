@@ -1,0 +1,6 @@
+interface:
+  display_name: "Excalidraw Scene Workflows"
+  short_description: "Editable Excalidraw scene workflows"
+  default_prompt: "Use $excalidraw to create, validate, or revise an editable Excalidraw scene."
+policy:
+  allow_implicit_invocation: true

@@ -134,7 +134,7 @@ references supply conditional detail.
 | [github](skills/github/SKILL.md) | Repository identity, PR admission, release and worktree cleanup |
 | [structural-factorization](skills/structural-factorization/SKILL.md), [atomic-inversion-brutalism](skills/atomic-inversion-brutalism/SKILL.md), [solve-from-first-principles](skills/solve-from-first-principles/SKILL.md) | Structural alternatives, owning mechanisms and falsification |
 | [rubik](skills/rubik/SKILL.md) | Challenge assumptions and combine structural rotations to remove performance blockers |
-| [vector](skills/vector/SKILL.md), [anchor-rpc-witness](skills/anchor-rpc-witness/SKILL.md) | Protocol-local architecture and same-block independent witnesses |
+| [anchor-rpc-witness](skills/anchor-rpc-witness/SKILL.md) | Same-block independent witnesses |
 | [deep-review](skills/deep-review/SKILL.md) | Single-agent document coverage, challenge and global consistency |
 | [scrutiny](skills/scrutiny/SKILL.md) | Explicitly invoked audit with a required duration and objective |
 | [effective-writing](skills/effective-writing/SKILL.md), [audience-expertise](skills/audience-expertise/SKILL.md), [attention-weighted-narrative](skills/attention-weighted-narrative/SKILL.md), [experience-backward-product-design](skills/experience-backward-product-design/SKILL.md) | Writing, audience, narrative and product methods |
