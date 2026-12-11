@@ -24,6 +24,7 @@ effective-writing
 attention-weighted-narrative
 audience-expertise
 ns
+rotate
 montecarlo
 solve-from-first-principles
 tiered-reasoning
