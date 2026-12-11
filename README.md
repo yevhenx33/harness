@@ -141,6 +141,7 @@ references supply conditional detail.
 | [blueprint-methods](skills/blueprint-methods/SKILL.md), [montecarlo](skills/montecarlo/SKILL.md) | Relevant mechanisms and bounded scenario models |
 | [tiered-reasoning](skills/tiered-reasoning/SKILL.md) | Explicit T0-T3 effort and single-agent hypothesis comparison |
 | [ns](skills/ns/SKILL.md) | Explicitly requested next prompt; never executes it |
+| [rotate](skills/rotate/SKILL.md) | Fresh coordination chat, verified handoff, and authorized sidebar changes |
 
 ## Blueprint retrieval
 
