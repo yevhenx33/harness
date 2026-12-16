@@ -2,7 +2,6 @@
 
 use std::env;
 use std::fs;
-use std::hint::black_box;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::PermissionsExt;
@@ -13,8 +12,9 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 use std::thread;
-use std::time::Instant;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+const CONTRACT: &str = include_str!("../contracts/sync-assessment.json");
 
 struct Snapshot {
     result: Option<String>,
@@ -167,14 +167,34 @@ impl Assessment {
         // A custom assessment script can exit successfully with invalid output.
         // Parse exactly one JSON value before inserting it into a socket frame.
         let mut validator = Command::new("jq");
-        validator.args(["-nce", "--argjson", "r", output, "--arg", "root"])
+        validator
+            .args([
+                "-nce",
+                "--argjson",
+                "contract",
+                CONTRACT,
+                "--argjson",
+                "r",
+                output,
+                "--arg",
+                "root",
+            ])
             .arg(&self.root)
-            .args(["--arg", "remote", &self.remote, "--arg", "branch", &self.branch])
-            .arg(r#"$r | select(.status == "verified win" and .repository_unchanged == true
+            .args([
+                "--arg",
+                "remote",
+                &self.remote,
+                "--arg",
+                "branch",
+                &self.branch,
+            ])
+            .arg(
+                r#"$r | select(.status == "verified win" and .repository_unchanged == true
                 and .target == {root:$root,remote:$remote,branch:$branch}
                 and (.host_state | type == "string")
-                and (.host_state as $s |
-                    ["up-to-date","dirty","fast-forward-available","ahead","diverged"] | index($s)))"#);
+                and .host_state != "inconclusive"
+                and (.host_state as $s | $contract.states | index($s)))"#,
+            );
         let left = self.timeout.saturating_sub(start.elapsed());
         if left.is_zero() {
             return Err("sync assessment timed out".into());
@@ -200,31 +220,6 @@ fn refresh(state: &RwLock<Snapshot>, assessment: &Assessment) {
     snapshot.refreshing = false;
 }
 
-fn argument(name: &str, default: &str) -> Result<String, String> {
-    let values: Vec<String> = env::args().collect();
-    let Some(index) = values.iter().position(|value| value == name) else {
-        return Ok(default.to_owned());
-    };
-    values
-        .get(index + 1)
-        .filter(|value| !value.is_empty() && !value.starts_with("--"))
-        .cloned()
-        .ok_or_else(|| format!("{name} requires a value"))
-}
-
-fn benchmark_local_reads(state: &RwLock<Snapshot>, reads: u64) {
-    let started = Instant::now();
-    for _ in 0..reads {
-        let snapshot = state.read().unwrap();
-        black_box((snapshot.sequence, snapshot.result.as_ref().map(String::len)));
-    }
-    let elapsed = started.elapsed().as_nanos();
-    println!(
-        "{{\"reads\":{reads},\"elapsed_ns\":{elapsed},\"ns_per_read\":{:.3}}}",
-        elapsed as f64 / reads as f64
-    );
-}
-
 struct SocketGuard(PathBuf);
 impl Drop for SocketGuard {
     fn drop(&mut self) {
@@ -233,40 +228,60 @@ impl Drop for SocketGuard {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let socket = PathBuf::from(argument("--socket", "/tmp/harness-sync-status-rust.sock")?);
-    let interval = argument("--interval", "5")?.parse::<f64>()?;
-    let timeout = argument("--timeout", "120")?.parse::<u64>()?;
+    let mut options = std::collections::HashMap::new();
+    let mut verify_policy = false;
+    let mut args = env::args().skip(1);
+    while let Some(name) = args.next() {
+        match name.as_str() {
+            "--verify-policy" => verify_policy = true,
+            "--socket"
+            | "--assessment-script"
+            | "--root"
+            | "--remote"
+            | "--branch"
+            | "--interval"
+            | "--timeout"
+            | "--max-requests" => {
+                let value = args
+                    .next()
+                    .filter(|s| !s.is_empty() && !s.starts_with("--"))
+                    .ok_or_else(|| format!("{name} requires a value"))?;
+                // Preserve the first supplied value, including the scope of the checkout.
+                options.entry(name).or_insert(value);
+            }
+            _ => return Err(format!("unknown option: {name}").into()),
+        }
+    }
+    let root = options
+        .remove("--root")
+        .ok_or("--root requires an exact checkout root")?;
+    let mut option =
+        |name: &str, default: &str| options.remove(name).unwrap_or_else(|| default.to_owned());
+    let socket = PathBuf::from(option("--socket", "/tmp/harness-sync-status-rust.sock"));
+    let interval = option("--interval", "5").parse::<f64>()?;
+    let timeout = option("--timeout", "120").parse::<u64>()?;
+    let max_requests = option("--max-requests", "0").parse::<u64>()?;
     if !(0.1..=86400.).contains(&interval) || !(1..=3600).contains(&timeout) {
         return Err("use interval 0.1..86400s and timeout 1..3600s".into());
     }
     let interval = Duration::from_secs_f64(interval);
     let timeout = Duration::from_secs(timeout);
-    let max_requests = argument("--max-requests", "0")?.parse::<u64>()?;
-    let benchmark_reads = argument("--benchmark-local", "0")?.parse::<u64>()?;
-    let root = argument("--root", "")?;
-    if root.is_empty() {
-        return Err("--root requires an exact checkout root".into());
-    }
     let assessment = Assessment {
         timeout,
-        script: fs::canonicalize(argument(
+        script: fs::canonicalize(option(
             "--assessment-script",
             "scripts/run_sync_assessment.py",
-        )?)?,
+        ))?,
         root: fs::canonicalize(root)?,
-        remote: argument("--remote", "origin")?,
-        branch: argument("--branch", "main")?,
-        verify_policy: env::args().any(|value| value == "--verify-policy"),
+        remote: option("--remote", "origin"),
+        branch: option("--branch", "main"),
+        verify_policy,
     };
     if socket.exists() {
         return Err(format!("socket already exists: {}", socket.display()).into());
     }
     let state = Arc::new(RwLock::new(Snapshot::new(interval + timeout)));
     refresh(&state, &assessment);
-    if benchmark_reads > 0 {
-        benchmark_local_reads(&state, benchmark_reads);
-        return Ok(());
-    }
     let listener = UnixListener::bind(&socket)?;
     fs::set_permissions(&socket, fs::Permissions::from_mode(0o600))?;
     let _guard = SocketGuard(socket);
@@ -405,6 +420,8 @@ mod tests {
             "invalid".into(),
             format!("{good}{good}"),
             good.replace("dirty", "inconclusive"),
+            good.replace("dirty", "unknown"),
+            good.replace(r#""dirty""#, "null"),
             good.replace("main", "other"),
             good.replace("true", "false"),
         ] {

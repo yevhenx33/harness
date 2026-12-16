@@ -1,40 +1,79 @@
 # Verification and policy release
 
-Run from the root of a full Git clone on Linux with Python 3.11, Rust 1.75+,
-Cargo, a C compiler, GNU `timeout` and `jq`. Cargo may need network access
-to download locked dependencies. The [quickstart](../README.md#quickstart)
-needs only Git and Python.
+Full verification supports Linux only. Start at the root of a full Git clone
+with Python 3.11, Rust 1.75+, Cargo, a C compiler, GNU `timeout` and `jq`.
+Cargo may need network access to download locked dependencies. The
+[quickstart](../README.md#quickstart) needs only Git and Python.
 
 ```sh
 PYTHONDONTWRITEBYTECODE=1 python3 scripts/verify_harness.py
 ```
 
-For a focused catalog check, run `python3 -B -m unittest discover -s tests -p "test_*catalog.py"`.
-The full command also runs the locked Cargo workspace packages with two build jobs.
+This full run builds what it needs and runs all 11 gates. Only a successful
+exit with `harness-verification: ok` confirms verification. Test results are
+never cached. A failed prerequisite blocks its dependent checks and fails
+the run. Independent checks continue. Up to six groups run concurrently.
+Five handle independent checks and their prerequisites. The sixth runs the
+two Cargo test commands in sequence with up to two build jobs each.
 
-The verifier discards its build directory after each run. To reduce work on
-single-use builds, Cargo tests omit debug symbols and incremental artifacts
-by default. Assertions and overflow checks stay enabled. To restore source
-locations in backtraces and incremental compilation for one run, use
+Each gate has a 300-second timeout. On timeout the verifier kills the gate’s
+process group. Detached descendants may survive. Check for remaining users
+before retiring build files.
+
+`HARNESS_RELEASE_BASE` defaults locally to `main`. If that ref is missing,
+supply the trusted base commit for the change. It must be an ancestor of
+`HEAD`. A ZIP archive lacks this history. Verify [installed packages](installation.md)
+separately. For a focused catalog check, run
+`python3 -B -m unittest discover -s tests -p "test_*catalog.py"`.
+
+## Build reuse
+
+For a trusted checkout, optionally run `python3 -B scripts/verify_harness.py --prepare`
+before the first full run. This compiles the two locked Cargo test packages
+with `--no-run`. It runs **no tests or verification gates**. Run the full
+command above afterward. Each full run rebuilds the standalone Rust binaries.
+
+Local runs reuse one Cargo target under `$XDG_CACHE_HOME/harness-verify`
+(default `~/.cache/harness-verify`). To choose another location, set
+`HARNESS_VERIFY_CACHE` to a dedicated absolute path outside the checkout
+with no symlinks. Use a private directory you own (mode `0700`).
+For untrusted changes use an isolated environment with no access to trusted
+builds and run `HARNESS_VERIFY_CACHE=off python3 -B scripts/verify_harness.py`.
+This disables Harness reuse only. Cargo still manages its own downloads.
+
+The verifier checks the target contents before reuse. Changes to manifests,
+the lockfile, toolchain or tracked build settings invalidate the whole target.
+Package changes invalidate the affected package. Changes to `verify_release.rs`
+or `skill_profiles.rs` also invalidate the discovery package. A busy or
+unsuitable cache sends full verification to temporary storage. Custom Cargo
+configuration and target-specific native compiler overrides disable reuse.
+Preparation requires a usable cache and fails instead.
+
+The target inventory allows 20,000 entries including directories and 768 MiB
+of file contents, counting hard-linked bytes once. Allow extra space for
+builds and temporary files. Exceeding either limit when recording a new
+build fails verification. To reclaim space, retire only the dedicated cache
+after all users have finished.
+
+Cargo tests omit debug symbols and incremental artifacts by default. Assertions
+and overflow checks stay enabled. To restore both build settings for one run,
+use these overrides.
 
 ```sh
 CARGO_PROFILE_TEST_DEBUG=2 CARGO_PROFILE_TEST_INCREMENTAL=true \
   python3 -B scripts/verify_harness.py
 ```
 
-The [build comparison](evaluations/verification-performance.md) predates the
-additional release tests. Warm runs with reused build outputs gave mixed results.
+## CI trust boundary
 
-The verifier builds Rust gates/tests outside the checkout, verifies policy history,
-checks profiled skill sources, and runs regression checks. `HARNESS_RELEASE_BASE`
-defaults locally to `main`; CI supplies the PR base or previous push commit with
-full history. Unavailable or unrelated baselines fail. Installed-package parity
-uses the separate [activation check](installation.md).
-
-If `main` is missing locally, set `HARNESS_RELEASE_BASE` to the trusted base
-commit for the change. Verify it is present and an ancestor of `HEAD`. A ZIP
-archive lacks this history. If the check fails, inspect the failing step
-before changing the base.
+In CI reuse requires an explicit cache path. The [workflow](../.github/workflows/policy-integrity.yml)
+uses a runner-local directory and the PR base or previous push commit as the
+trusted baseline. It accepts a matching build artifact only from this workflow’s
+successful `main` push at that exact commit. It checks the artifact digest before
+extraction. A missing or rejected artifact triggers a fresh build. CI runs
+preparation and full verification separately. A failed preparation still
+fails the job even if the full run succeeds. Only successful `main` pushes
+can save build artifacts for reuse, with seven-day retention.
 
 ## Policy releases
 
@@ -49,10 +88,6 @@ A passing package check proves package integrity. Comparative behavioral evidenc
 requires frozen tasks, matched model/effort/inputs/tools/oracles, and reporting of
 completion, authority/reporting errors, interventions, unnecessary stops, and cost.
 Do not claim improvement from wording changes or decision simulations alone.
-
-The [E-02 plan](evaluations/methods-e02-plan.md) and [results](evaluations/methods-e02-results.md)
-cover written decisions using guidance from `39d9d62` and `ac2cafd`.
-The study excludes skill discovery, implementation and deployed behavior.
 
 ## Local evidence diagnostics
 

@@ -15,6 +15,12 @@ else:
     import run_sync_assessment as assessment
 
 
+CONCLUSIVE_STATES = tuple(
+    state for state in json.loads(assessment.CONTRACT.read_text(encoding="utf-8"))["states"]
+    if state != "inconclusive"
+)
+
+
 class StatusState:
     def __init__(self, target: assessment.Target, max_age: float = 125) -> None:
         self.target = target
@@ -58,8 +64,7 @@ class StatusState:
             result = worker.result()
             if (result.get("status") != "verified win" or result.get("target") != self.target.identity()
                     or result.get("repository_unchanged") is not True
-                    or result.get("host_state") not in (
-                        "up-to-date", "fast-forward-available", "ahead", "dirty", "diverged")):
+                    or result.get("host_state") not in CONCLUSIVE_STATES):
                 raise RuntimeError("sync assessment inconclusive")
             self.result = result
             self.error = None

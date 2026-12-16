@@ -175,7 +175,11 @@ own timeouts, so shutdown or recovery may take longer than the refresh timeout.
 Each line has `service_state`, `sequence`, `verified_at_unix_ms`, `age_ms`,
 `refreshing`, `result` and `error`. The [assessment contract](../../contracts/sync-assessment.json)
 and [receipt schema](../../schemas/sync-receipt.schema.json) describe the
-classification and its nested `result.receipt`. A receipt's `sync_state`
+classification and its nested `result.receipt`. Both adapters accept the
+contract's states except `inconclusive` for a successful refresh. Python
+loads the contract on startup. Rust embeds it at compile time. After a
+state change in the contract, rebuild the Rust adapter and restart both
+adapters with the matching assessment script. A receipt's `sync_state`
 describes the checkout when observed. It does not indicate freshness.
 
 Only `ready` represents a fresh observation. Before first success, expect
