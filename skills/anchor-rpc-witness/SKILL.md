@@ -64,10 +64,10 @@ For RLD's deployed acquisition router, service ownership is `RLD-Labs/rpc-router
 
 ## Script Quick Start
 
-Create a JSON spec and JSONL facts outside the skill directory, then run:
+Set `SKILL_DIR` to the directory containing this SKILL.md. Create a JSON spec and JSONL facts outside it, then run:
 
 ```bash
-python3 /home/ubuntu/.codex/skills/anchor-rpc-witness/scripts/run_anchor_witness.py \
+python3 "${SKILL_DIR:?}/scripts/run_anchor_witness.py" \
   --spec /path/to/spec.json \
   --facts /path/to/facts.jsonl
 ```

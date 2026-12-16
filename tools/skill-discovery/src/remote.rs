@@ -117,8 +117,8 @@ impl<'a> Client<'a> {
             .and_then(Value::as_u64)
             .ok_or("missing profile size")?;
         let profile_bytes = self.bytes(&format!("/git/blobs/{profile_id}"), true)?;
-        if profile_bytes.len() as u64 != profile_size {
-            return Err("profile blob size mismatch".into());
+        if profile_bytes.len() as u64 != profile_size || blob_id(&profile_bytes) != profile_id {
+            return Err("profile blob identity or size mismatch".into());
         }
         let profiles = skill_profiles::parse(&profile_bytes)?;
         let skills_tree = self.tree(&skills_id, false)?;
@@ -152,7 +152,12 @@ impl<'a> Client<'a> {
         }
         Ok(Snapshot { profiles, skills })
     }
-    fn package(&self, tree_id: &str) -> Result<BTreeMap<std::path::PathBuf, Vec<u8>>> {
+    fn package(
+        &self,
+        tree_id: &str,
+        name: &str,
+        actual: &BTreeMap<PathBuf, Vec<u8>>,
+    ) -> Result<()> {
         let tree = self.tree(tree_id, true)?;
         if tree.get("sha").and_then(Value::as_str) != Some(tree_id) {
             return Err("skill tree identity mismatch".into());
@@ -161,7 +166,7 @@ impl<'a> Client<'a> {
         if rows.len() > 256 {
             return Err("skill package entry limit exceeded".into());
         }
-        let mut files = BTreeMap::new();
+        let mut files = BTreeSet::new();
         let mut total = 0u64;
         for entry in rows {
             let path = entry
@@ -169,7 +174,8 @@ impl<'a> Client<'a> {
                 .and_then(Value::as_str)
                 .ok_or("missing package path")?;
             let rel = std::path::PathBuf::from(path);
-            if rel.is_absolute()
+            if path.split('/').any(|p| p.is_empty() || p == ".")
+                || rel.is_absolute()
                 || rel.components().count() > 16
                 || rel
                     .components()
@@ -204,25 +210,31 @@ impl<'a> Client<'a> {
             {
                 return Err("unsupported or oversized package entry".into());
             }
-            let bytes = self.bytes(&format!("/git/blobs/{id}"), true)?;
-            if bytes.len() as u64 != size || files.insert(rel, bytes).is_some() {
-                return Err("package blob size mismatch or duplicate path".into());
+            let bytes = actual
+                .get(&rel)
+                .ok_or_else(|| InventoryFailure::new(name, "missing installed file"))?;
+            if !files.insert(rel) {
+                return Err("duplicate package path".into());
+            }
+            if bytes.len() as u64 != size || blob_id(bytes) != id {
+                return Err(InventoryFailure::new(name, "installed blob identity mismatch").into());
             }
         }
-        if !files.contains_key(Path::new("SKILL.md")) {
-            return Err("committed skill missing SKILL.md".into());
+        if files.len() != actual.len() || !files.contains(Path::new("SKILL.md")) {
+            return Err(InventoryFailure::new(name, "package inventory mismatch").into());
         }
-        Ok(files)
+        Ok(())
     }
     pub fn check(
         &self,
         commit: &str,
+        head: &str,
         cwd: &Path,
         installed: &Path,
         codex: &Path,
         options: &Discovery,
     ) -> Result<Vec<String>> {
-        if !valid_sha(commit) {
+        if !valid_sha(commit) || !valid_sha(head) {
             return Err("invalid commit".into());
         }
         let data = self.json(&format!("/git/commits/{commit}"))?;
@@ -253,8 +265,17 @@ impl<'a> Client<'a> {
         }
         let old = self.snapshot(&old_root)?;
         let new = self.snapshot(&new_root)?;
-        let (new_names, mut selected) =
-            skill_profiles::transition(&old.profiles, &new.profiles, &options.profile)?;
+        let skill_profiles::Changes {
+            selected: new_names,
+            added: mut selected,
+            retired,
+        } = skill_profiles::changes(&old.profiles, &new.profiles, &options.profile)?;
+        include_moves(&old.profiles, &new.profiles, &new_names, &mut selected);
+        for name in old.skills.keys() {
+            if new_names.contains(name) && !new.skills.contains_key(name) {
+                return Err("profiled skill source removed".into());
+            }
+        }
         for (name, id) in &new.skills {
             if old.skills.get(name) != Some(id) {
                 if new_names.contains(name) {
@@ -276,40 +297,87 @@ impl<'a> Client<'a> {
                 }
             }
         }
-        let names: Vec<String> = selected.into_iter().collect();
-        if names.is_empty() {
-            return Ok(names);
+        let changes = Changes {
+            active: selected.into_iter().collect(),
+            removed: retired.into_iter().collect(),
+        };
+        if changes.active.is_empty() && changes.removed.is_empty() {
+            return Ok(vec![]);
+        }
+        for name in &changes.active {
+            if !new.skills.contains_key(name) {
+                return Err("profiled skill source missing".into());
+            }
+        }
+        if head != commit {
+            let latest = self.snapshot(&self.tree(head, false)?)?;
+            let current = skill_profiles::select(&latest.profiles, &options.profile)?;
+            if changes.active.iter().any(|name| {
+                !current.contains(name)
+                    || (latest.skills.contains_key(name)
+                        && new.skills.get(name) != latest.skills.get(name))
+            }) || changes.removed.iter().any(|n| current.contains(n))
+            {
+                return Err(Superseded.into());
+            }
+            if changes
+                .active
+                .iter()
+                .any(|n| !latest.skills.contains_key(n))
+            {
+                return Err("current skill source missing".into());
+            }
         }
         let cwd = fs::canonicalize(cwd)?;
-        let installed = fs::canonicalize(installed)?;
+        let canonical = fs::canonicalize(installed)?;
+        if options.home.is_some() && canonical != installed {
+            return Err("configured installation root changed".into());
+        }
+        let installed = canonical;
+        let bindings = bind(&installed, options, &changes)?;
         let mut packages = BTreeMap::new();
         let mut total = 0u64;
-        for name in &names {
-            let tree = new
-                .skills
-                .get(name)
-                .ok_or("profiled skill source missing")?;
-            let source = self.package(tree)?;
-            total += source.values().map(|v| v.len() as u64).sum::<u64>();
+        for (name, (root, _)) in &bindings {
+            let actual =
+                release::package(&root.join(name)).map_err(|e| InventoryFailure::new(name, e))?;
+            total += actual.values().map(|v| v.len() as u64).sum::<u64>();
             if total > MAX_SELECTED_BYTES {
                 return Err("selected packages exceed memory budget".into());
             }
-            let actual = release::package(&installed.join(name))
-                .map_err(|e| format!("installed skill unavailable or invalid ({name}): {e}"))?;
-            if source != actual {
-                return Err(format!("installed skill differs from merged commit: {name}").into());
-            }
-            packages.insert(name.clone(), source);
+            self.package(&new.skills[name], name, &actual)?;
+            packages.insert(name, actual);
         }
-        discover(&cwd, &installed, &names, codex, TIMEOUT, options)?;
-        for name in &names {
-            if packages.get(name) != Some(&release::package(&installed.join(name))?) {
+        discover(&cwd, &bindings, &changes.removed, codex, TIMEOUT, options)?;
+        if bind(&installed, options, &changes)? != bindings {
+            return Err("installation changed during discovery".into());
+        }
+        for (name, (root, _)) in &bindings {
+            if packages[name] != release::package(&root.join(name))? {
                 return Err(format!("installed skill changed during discovery: {name}").into());
             }
         }
-        Ok(names)
+        Ok(changes.names())
     }
 }
+// GitHub tree entries identify Git blob objects, including their type and length header.
+fn blob_id(bytes: &[u8]) -> String {
+    use sha1::{Digest, Sha1};
+    format!(
+        "{:x}",
+        Sha1::new()
+            .chain_update(format!("blob {}\0", bytes.len()))
+            .chain_update(bytes)
+            .finalize()
+    )
+}
+#[derive(Debug)]
+pub(super) struct Superseded;
+impl std::fmt::Display for Superseded {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("historical selection superseded at branch tip")
+    }
+}
+impl std::error::Error for Superseded {}
 struct Snapshot {
     profiles: BTreeMap<String, BTreeSet<String>>,
     skills: BTreeMap<String, String>,
@@ -438,6 +506,129 @@ mod tests {
     }
 
     #[test]
+    fn cloudflare_inventory_against_git_objects() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .canonicalize()
+            .unwrap();
+        let dir = env::temp_dir().join(format!("discovery-inventory-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let profile = fs::read(root.join(skill_profiles::PATH)).unwrap();
+        let names = skill_profiles::select(&skill_profiles::parse(&profile).unwrap(), "cloudflare")
+            .unwrap();
+        let id = |i: usize| format!("{i:040x}");
+        let tree =
+            |sha: String, entries: Value| json!({"sha":sha,"truncated":false,"tree":entries});
+        let child =
+            |name: &str, sha: String| json!({"path":name,"type":"tree","mode":"040000","sha":sha});
+        let mut skills = vec![];
+        let mut listing = vec![];
+        let mut files = 0;
+        for (i, name) in names.iter().enumerate() {
+            let sha = id(100 + i);
+            skills.push(child(name, sha.clone()));
+            let package = root.join("skills").join(name);
+            let inventory = release::package(&package).unwrap();
+            let mut args = vec!["hash-object", "--no-filters", "--"];
+            args.extend(inventory.keys().map(|p| p.to_str().unwrap()));
+            let output = String::from_utf8(git(&package, &args).unwrap()).unwrap();
+            assert_eq!(output.lines().count(), inventory.len());
+            let mut rows = vec![];
+            for ((path, data), oid) in inventory.iter().zip(output.lines()) {
+                rows.push(
+                    json!({"mode":"100644","type":"blob","sha":oid,"size":data.len(),"path":path}),
+                );
+                files += 1;
+            }
+            fs::write(dir.join(&sha), tree(sha, json!(rows)).to_string()).unwrap();
+            listing.push(json!({"name":name,"scope":"user","enabled":true,"path":root.join("skills").join(name).join("SKILL.md")}));
+        }
+        let (parent, commit, contracts, old, new, head) =
+            (id(1), id(2), id(3), id(4), id(5), id(6));
+        let profile_id = blob_id(&profile);
+        let release = |n, skills_id| {
+            tree(
+                id(n),
+                json!([
+                    child("skills", skills_id),
+                    child("contracts", contracts.clone())
+                ]),
+            )
+        };
+        for (key, value) in [
+            (
+                format!("commit-{commit}"),
+                json!({"sha":commit,"parents":[{"sha":parent}]}),
+            ),
+            (parent, release(11, old.clone())),
+            (commit.clone(), release(12, new.clone())),
+            (head.clone(), release(13, id(7))),
+            (
+                contracts.clone(),
+                tree(
+                    contracts,
+                    json!([{"path":"skill-activation.txt","sha":profile_id,"size":profile.len(),"type":"blob","mode":"100644"}]),
+                ),
+            ),
+            (old.clone(), tree(old, json!([]))),
+            (new.clone(), tree(new, json!(skills))),
+        ] {
+            fs::write(dir.join(key), value.to_string()).unwrap()
+        }
+        skills[0]["sha"] = json!(id(9999));
+        fs::write(dir.join(id(7)), tree(id(7), json!(skills)).to_string()).unwrap();
+        fs::write(dir.join(profile_id), profile).unwrap();
+        let gh = dir.join("gh");
+        let codex = dir.join("codex");
+        fs::write(
+            &gh,
+            r#"#!/bin/sh
+for arg do endpoint="$arg"; done
+key=${endpoint##*/}
+case "$endpoint" in */commits/*) key=commit-$key;; esac
+cat "${key%%\?*}"
+"#,
+        )
+        .unwrap();
+        let response = json!({"id":2,"result":{"data":[{"cwd":dir,"errors":[],"skills":listing}]}});
+        fs::write(dir.join("listing"), response.to_string() + "\n").unwrap();
+        fs::write(
+            &codex,
+            "#!/bin/sh\nread x\necho '{\"id\":1,\"result\":{}}'\nread x\nread x\ncat listing\n",
+        )
+        .unwrap();
+        for path in [&gh, &codex] {
+            fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap()
+        }
+        let options = Discovery {
+            profile: "cloudflare".into(),
+            ..Default::default()
+        };
+        let client = Client::new(&gh, "owner/repo", &dir);
+        let check = |api: &Client<'_>, tip: &str| {
+            api.check(&commit, tip, &dir, &root.join("skills"), &codex, &options)
+        };
+        assert_eq!(check(&client, &commit).unwrap().len(), names.len());
+        eprintln!(
+            "{} packages, {files} files, {} GitHub calls, {} bytes",
+            names.len(),
+            client.calls.get(),
+            client.bytes_read.get()
+        );
+        assert_eq!(client.calls.get(), 9 + names.len());
+        let first = dir.join(id(100));
+        let mut corrupt: Value = serde_json::from_slice(&fs::read(&first).unwrap()).unwrap();
+        corrupt["tree"][0]["sha"] = json!(id(12345));
+        fs::write(first, corrupt.to_string()).unwrap();
+        assert!(check(&Client::new(&gh, "owner/repo", &dir), &commit)
+            .unwrap_err()
+            .is::<InventoryFailure>());
+        assert!(check(&Client::new(&gh, "owner/repo", &dir), &head)
+            .unwrap_err()
+            .is::<Superseded>());
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
     fn adding_skill_to_existing_source_directory_requires_profile() {
         let dir = env::temp_dir().join(format!(
             "harness-remote-skill-fixture-{}",
@@ -459,7 +650,15 @@ mod tests {
             profile_id,
             folder,
         ) = (
-            &ids[0], &ids[1], &ids[2], &ids[3], &ids[4], &ids[5], &ids[6], &ids[7], &ids[8],
+            &ids[0],
+            &ids[1],
+            &ids[2],
+            &ids[3],
+            &ids[4],
+            &ids[5],
+            &ids[6],
+            &blob_id(b"old\n"),
+            &ids[8],
         );
         let tree = |sha: &str, entries: Value| json!({"sha":sha,"truncated":false,"tree":entries});
         let child = |name: &str, kind: &str, sha: &str| json!({"path":name,"type":kind,"mode":if kind == "tree" {"040000"} else {"100644"},"sha":sha,"size":4});
@@ -526,6 +725,7 @@ mod tests {
         fs::write(&gh, script).unwrap();
         fs::set_permissions(&gh, fs::Permissions::from_mode(0o700)).unwrap();
         let result = Client::new(&gh, "owner/repo", &dir).check(
+            commit,
             commit,
             &dir,
             &dir,

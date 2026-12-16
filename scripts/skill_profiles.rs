@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub const CORE: &str = "core";
 pub const PATH: &str = "contracts/skill-activation.txt";
-type Profiles = BTreeMap<String, BTreeSet<String>>;
+pub type Profiles = BTreeMap<String, BTreeSet<String>>;
 
 pub fn valid_name(value: &str) -> bool {
     value.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
@@ -68,9 +68,37 @@ pub fn transition(
     current: &Profiles,
     profile: &str,
 ) -> Result<(BTreeSet<String>, BTreeSet<String>), Box<dyn std::error::Error>> {
+    let delta = changes(previous, current, profile)?;
+    Ok((delta.selected, delta.added))
+}
+
+pub struct Changes {
+    pub selected: BTreeSet<String>,
+    pub added: BTreeSet<String>,
+    pub retired: BTreeSet<String>,
+}
+
+/// Compare membership even on profile-only commits. Check added packages as
+/// fresh activations and retired names for absence in the target scope.
+/// Retirement grants no permission to delete files. A removed target profile
+/// needs explicit reconfiguration, never a silent downgrade to core.
+pub fn changes(
+    previous: &Profiles,
+    current: &Profiles,
+    profile: &str,
+) -> Result<Changes, Box<dyn std::error::Error>> {
     let selected = select(current, profile)?;
-    // An older release without this opt-in profile still supplied the core.
-    let old = select(previous, profile).unwrap_or_else(|_| previous[CORE].clone());
-    let added = selected.difference(&old).cloned().collect();
-    Ok((selected, added))
+    let old = select(
+        previous,
+        if previous.contains_key(profile) {
+            profile
+        } else {
+            CORE
+        },
+    )?;
+    Ok(Changes {
+        added: selected.difference(&old).cloned().collect(),
+        retired: old.difference(&selected).cloned().collect(),
+        selected,
+    })
 }

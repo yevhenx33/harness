@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -72,7 +73,7 @@ class SyncAssessmentTest(unittest.TestCase):
 
         git(b.root, "fetch", b.remote)
         cli = subprocess.run(
-            [sys.executable, str(ROOT / "scripts/run_sync_assessment.py"),
+            [sys.executable, "-B", str(ROOT / "scripts/run_sync_assessment.py"),
              "--root", str(b.root), "--remote", b.remote, "--branch", b.branch],
             cwd=a.root, text=True, capture_output=True, check=True,
         )
@@ -144,17 +145,51 @@ class SyncAssessmentTest(unittest.TestCase):
     def test_memory_state_preserves_last_result_on_refresh_failure(self) -> None:
         target = self.target("one", "origin", "main")
         state = StatusState(target)
-        result = {"status": "verified win", "target": target.identity()}
+        result = assessment.assess(target=target)
         with patch("scripts.serve_sync_status.assessment.assess", return_value=result) as assess:
             asyncio.run(state.refresh(1))
             assess.assert_called_once_with(1, target=target)
+        original = state.view()
+        self.assertEqual(original["service_state"], "ready")
         with patch("scripts.serve_sync_status.assessment.assess", side_effect=RuntimeError("offline")):
             asyncio.run(state.refresh(1))
         view = state.view()
-        self.assertEqual(view["service_state"], "ready")
+        self.assertEqual(view["service_state"], "stale")
+        self.assertEqual(view["verified_at_unix_ms"], original["verified_at_unix_ms"])
         self.assertEqual(view["sequence"], 1)
         self.assertEqual(view["result"], result)
         self.assertEqual(view["error"], "offline")
+        asyncio.run(state.refresh(2))
+        self.assertEqual(state.view()["service_state"], "ready")
+        self.assertEqual(state.sequence, 2)
+        self.assertIsNone(state.error)
+        state.completed -= 126
+        self.assertEqual(state.view()["service_state"], "stale")
+        self.assertGreaterEqual(state.view()["age_ms"], 126000)
+
+    def test_invalid_and_late_results_do_not_advance(self) -> None:
+        target = self.target("one", "origin", "main")
+        state = StatusState(target)
+        self.assertEqual(state.view()["service_state"], "verifying")
+        result = assessment.assess(target=target)
+        for change in ({"status": "inconclusive"}, {"host_state": "unknown"},
+                       {"target": {}}, {"repository_unchanged": False}):
+            with patch.object(assessment, "assess", return_value=result | change):
+                asyncio.run(state.refresh(1))
+            self.assertEqual(state.view()["service_state"], "error")
+            self.assertIsNone(state.view()["age_ms"])
+
+        def delayed(*args, **kwargs):
+            time.sleep(0.05)
+            return result
+
+        with patch.object(assessment, "assess", side_effect=delayed):
+            asyncio.run(state.refresh(0.01))
+        self.assertIn("timed out", state.error)
+        self.assertEqual(state.sequence, 0)
+        self.assertIsNone(state.result)
+        asyncio.run(state.refresh(2))
+        self.assertEqual(state.sequence, 1)
 
 
 if __name__ == "__main__":

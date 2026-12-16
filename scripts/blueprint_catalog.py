@@ -23,33 +23,15 @@ owns the documents. This catalog includes Markdown under `blueprints/` and
 indexes, and decision records are supporting material, not blueprint entries.
 Distinct paths remain distinct even when titles match.
 
-Use the installed `blueprint-methods` skill to retrieve at most three relevant
-documents from `/home/ubuntu/blueprints`, or your checkout of the source repository.
-Search the concise descriptions first. Read relevant mechanisms, assumptions,
-failure boundaries, and supporting evidence; expand for material dependencies.
-A partial reading is not complete review. A blueprint is a reasoning lens,
-not authority. Descriptions are bounded source excerpts, not effectiveness claims.
+Search descriptions first, then use [blueprint-methods](../../skills/blueprint-methods/SKILL.md)
+to inspect the relevant source sections and their assumptions. A description
+is a previously published excerpt from an unchanged document. Metadata-only
+rows link directly to the source for new or changed material.
 
-For missing compositions, shared control assumptions, or stalled searches, read
-`blueprints/composition-coverage-before-optimization.md`. Its PK9 lesson separates
-construction coverage, parameter recovery, candidate retention, and final
-verification. Conditional recovery does not establish independent discovery.
-
-Refresh after adding, changing, or removing source documents:
-`python3 scripts/blueprint_catalog.py --source /home/ubuntu/blueprints --refresh`.
-Audit current completeness and byte identity with the same command without
-`--refresh`. A mismatch or unavailable source fails explicitly. Refresh writes
-only this catalog and its manifest; it does not publish or modify source files.
-CI validates the manifest and rendered catalog without the external checkout.
-CI alone cannot establish current source completeness; run the source audit when
-maintaining the library and before releasing a catalog update.
-
-The [manifest](catalog.json) records paths, titles, SHA-256 values, and local Git
-states at capture. Links pin committed content to the captured revision. Modified
-and untracked entries require the local source checkout and have no content link.
-Commit state is not remote publication evidence; refresh does not check hosting.
-This inventory is not a quality or effectiveness assessment. Generated file:
-change this script's header to revise guidance, then refresh.
+The [manifest](catalog.json) records paths, titles and SHA-256 digests. Links
+pin the reviewed source revision. See [verification](../verification.md) for
+source audits and refresh instructions. Offline checks cover the retained
+snapshot only. Edit the generator to change this header.
 '''
 
 
@@ -111,7 +93,7 @@ def excerpt(text, headings, limit):
 
 def descriptions(text):
     text = outside_fences(text)
-    intro = next((line[2:].strip() for line in text.splitlines() if line.startswith('> ')), '')
+    intro = next((line[2:].strip() for line in text.splitlines() if line.startswith("> ")), "")
     if len(intro) > 240:
         intro = intro[:240].rsplit(' ', 1)[0] + '…'
     use_when = excerpt(text, ('use when', 'problem shape', 'problem statement', 'context path trigger'), 180)
@@ -124,7 +106,23 @@ def descriptions(text):
     )
 
 
-def snapshot(source):
+DESCRIPTION_FIELDS = ("use_when", "mechanism", "boundary")
+METADATA_ONLY = dict(use_when="Metadata only", mechanism="See linked source", boundary="See linked source")
+
+
+def published_descriptions():
+    return set((DIRECTORY / "published.sha256").read_text().splitlines())
+
+
+def public_entry(entry, published):
+    fields = [entry[key] for key in ("path", "sha256", *DESCRIPTION_FIELDS)]
+    encoded = json.dumps(fields, ensure_ascii=False, separators=(",", ":")).encode()
+    if hashlib.sha256(encoded).hexdigest() in published:
+        return entry
+    return entry | METADATA_ONLY
+
+
+def snapshot(source, *, reviewed_blobs=None, published=None):
     revision = git(source, 'rev-parse', 'HEAD')
     if git(source, 'remote', 'get-url', 'origin').removesuffix('.git') != SOURCE_URL:
         raise ValueError('source origin does not match the owning blueprint repository')
@@ -140,13 +138,38 @@ def snapshot(source):
             if path.is_symlink():
                 raise ValueError(f'symlinked source document: {path}')
             raw = path.read_bytes()
+            if reviewed_blobs is not None:
+                expected = reviewed_blobs.get(path.relative_to(source).as_posix())
+                if hashlib.sha1(b"blob %d\0" % len(raw) + raw).hexdigest() != expected:
+                    raise ValueError("source inventory or bytes differ from reviewed commit")
             text = raw.decode()
             title = next((line[2:] for line in text.splitlines() if line.startswith('# ')), '')
             relative = path.relative_to(source).as_posix()
             state = 'untracked' if relative not in tracked else 'modified' if relative in changed else 'committed'
             entries.append(dict(path=relative, title=title, kind=kind, state=state,
                                 sha256=hashlib.sha256(raw).hexdigest(), **descriptions(text)))
+            if published is not None:
+                entries[-1] = public_entry(entries[-1], published)
     return dict(version=2, source_url=SOURCE_URL, source_commit=revision, entries=entries)
+
+
+def reviewed_snapshot(source, revision):
+    """Require operator review and exact Git blob identity before writing excerpts."""
+    if not revision or revision != git(source, "rev-parse", "HEAD"):
+        raise ValueError("refresh requires --reviewed-public-commit matching HEAD")
+    tree = git(source, "ls-tree", "-rz", revision, "--", "blueprints", "patterns")
+    blobs = {}
+    for record in tree.split("\0"):
+        if record:
+            meta, path = record.split("\t", 1)
+            if path.endswith(".md") and PurePosixPath(path).name.lower() != "readme.md":
+                blobs[path] = meta.split()[-1]
+    data = snapshot(source, reviewed_blobs=blobs, published=published_descriptions())
+    if data["source_commit"] != revision or set(blobs) != {e["path"] for e in data["entries"]}:
+        raise ValueError("source inventory differs from reviewed commit")
+    if any(entry["state"] != "committed" for entry in data["entries"]):
+        raise ValueError("source contains unpublished edits")
+    return data
 
 
 def validate(data):
@@ -183,15 +206,22 @@ def render(data):
             title = f"[{title}]({SOURCE_URL}/blob/{data['source_commit']}/{quote(entry['path'])})"
         use_when = description_cell(entry['use_when'])
         mechanism = description_cell(entry['mechanism'] + ' Boundary: ' + entry['boundary'])
+        if entry["use_when"] == METADATA_ONLY["use_when"]:
+            mechanism = METADATA_ONLY["mechanism"]
         lines.append(f"| {title} | {use_when} | {mechanism} | `{entry['path']}` ({entry['state']}) |")
     return '\n'.join(lines) + '\n'
 
 
-def check(data, text, source=None):
+def check(data, text, source=None, *, public=False):
     validate(data)
+    published = published_descriptions() if public else None
+    if public and any(public_entry(e, published) != e for e in data["entries"]):
+        raise ValueError("unapproved catalog description")
+    if source is None and any(entry["state"] != "committed" for entry in data["entries"]):
+        raise ValueError("retained catalog contains unpublished edits")
     if text != render(data):
         raise ValueError('catalog differs from manifest; refresh it')
-    if source is not None and {key: value for key, value in data.items() if key != 'captured_on'} != snapshot(source):
+    if source is not None and {key: value for key, value in data.items() if key != 'captured_on'} != snapshot(source, published=published):
         raise ValueError('source inventory, content, or Git state changed; refresh the catalog')
 
 
@@ -199,22 +229,23 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source', type=Path, help='owning blueprint repository checkout')
     parser.add_argument('--refresh', action='store_true', help='update only the Harness manifest and catalog')
+    parser.add_argument("--reviewed-public-commit", help="full public commit independently reviewed for export")
     args = parser.parse_args()
     try:
         if args.refresh:
             if args.source is None:
                 raise ValueError('--refresh requires --source')
-            data = snapshot(args.source)
+            data = reviewed_snapshot(args.source, args.reviewed_public_commit)
             data['captured_on'] = datetime.now(ZoneInfo('Europe/Warsaw')).date().isoformat()
             validate(data)
-            check(data, render(data), args.source)
+            check(data, render(data), args.source, public=True)
             DIRECTORY.mkdir(parents=True, exist_ok=True)
             encoded = ',\n'.join(json.dumps(entry, ensure_ascii=False) for entry in data['entries'])
             metadata = json.dumps({key: value for key, value in data.items() if key != 'entries'}, indent=2)[:-2]
             (DIRECTORY / 'catalog.json').write_text(metadata + ',\n  "entries": [\n' + encoded + '\n  ]\n}\n')
             (DIRECTORY / 'README.md').write_text(render(data))
         data = json.loads((DIRECTORY / 'catalog.json').read_text())
-        check(data, (DIRECTORY / 'README.md').read_text(), args.source)
+        check(data, (DIRECTORY / 'README.md').read_text(), args.source, public=True)
     except (ValueError, KeyError, TypeError, IndexError, OSError, subprocess.SubprocessError) as error:
         print(f'blueprint-catalog: failed ({error})', file=sys.stderr)
         return 1

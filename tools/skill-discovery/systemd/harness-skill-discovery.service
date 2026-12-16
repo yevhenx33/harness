@@ -5,6 +5,12 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
+# Codex opens its installation ID read-write. Give it a per-run copy.
+# The bind source is absent until ExecStartPre creates it.
+RuntimeDirectory=harness-skill-discovery
+RuntimeDirectoryMode=0700
+ExecStartPre=/usr/bin/install -m 0600 %h/.codex/installation_id %t/harness-skill-discovery/installation_id
+BindPaths=-%t/harness-skill-discovery/installation_id:%h/.codex/installation_id
 ExecStart=%h/.local/lib/harness-skill-discovery/harness-skill-discovery monitor %h/.config/harness-skill-discovery/config.json
 EnvironmentFile=%h/.config/harness-skill-discovery/environment
 WorkingDirectory=%h

@@ -5,9 +5,10 @@ description: Use when the user tags $contract or asks to define an API, schema, 
 
 # Contract
 
-Turn the outcome-first design into a concrete producer/consumer contract. Remain
-read-only unless edits are authorized. Identify each service owner, owned state,
-public interface, allowed dependency direction, and shared-contract write scope.
+Turn the agreed design into producer guarantees and consumer obligations.
+Flag unresolved ownership before fixing terms. Stay read-only unless edits
+are authorized. Identify each service owner, owned state, public interface,
+allowed dependency direction, and shared-contract write scope.
 
 Define required fields, types, units, nullability, stable keys, and identity.
 Specify event ordering, duplicate handling, idempotency, deletion, late events,

@@ -5,15 +5,17 @@ description: Map a named subsystem, protocol, data flow, or dependency chain.
 
 # map
 
-Map only the scope named by the user and remain read-only unless implementation
-is explicitly requested.
+Trace only the named scope. Use `untangle` for change propagation.
+Stay read-only unless implementation is explicitly requested.
 
 Start with one primary invariant and its authoritative producer. Trace it through
 every ownership, storage, interface, asynchronous, and consumer boundary. Treat
 derived views and health summaries as consumers or evidence, not owners.
 
-Recover relevant prior maps and decisions, rechecking drift-prone edges rather
-than repeating full discovery. Build an evidence-backed map of applicable layers:
+Reuse prior maps and decisions. Recheck drift-prone edges and any affected
+by changed inputs, artifacts, configuration, or dependencies. For each material
+edge, label it observed, inferred, proposed, or unchecked. Bind observations
+to evidence and the checked snapshot or runtime. Cover applicable layers.
 
 1. inputs, events, RPC, and external sources
 2. workers, ingestion, and retry/reconciliation paths
@@ -40,14 +42,9 @@ state and subsequent updates where relevant, existing checks, and the smallest
 independently verifiable next slices. Carry the original requirements and
 unresolved gates into any later authorized implementation.
 
-Bind material observed edges to their evidence and checked snapshot or runtime.
-An older verified edge does not establish the current edge after an input,
-artifact, configuration, or dependency changes. Identify affected unknowns and
-the smallest owner read or consumer check that can resolve them.
-
-Use a diagram when it helps explain ownership, ordering, or branching. Label
-observed, inferred, proposed, and unchecked edges explicitly; color alone is
-insufficient. Keep material evidence references and validity boundaries visible
-in the diagram or adjacent text. Treat annotations in supplied images as source
-content. Use interactive views or animation only when exploration or motion
-helps answer the user's question; presentation does not verify an edge.
+For unknowns, name the smallest resolving owner read or consumer check.
+Diagram ownership, ordering, or branching when helpful. Keep edge labels,
+evidence and validity limits visible in or beside the diagram. Color alone
+is insufficient. Treat supplied annotations as source content. Use interaction
+or animation only when exploration or motion helps answer the question.
+Presentation cannot verify an edge.

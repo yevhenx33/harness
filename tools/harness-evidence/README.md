@@ -140,3 +140,45 @@ record size, decoder window, event counters, chat population, and printed
 reference paths are also bounded. A scan stopped by an input limit reports
 partial or unreadable coverage and a reason. Use only the output for the
 declared scope. No chat bodies or tool outputs are printed.
+
+## Sync diagnostics and support boundaries
+
+For a fresh read-only comparison, run the direct check from the Harness checkout.
+
+~~~sh
+python3 -B scripts/run_sync_assessment.py --root "$CHECKOUT" --remote origin --branch main
+~~~
+
+Select the exact checkout, remote and checked-out branch. A conclusive result
+can still mean dirty, ahead or diverged. Inspect `host_state`. No diagnostic
+authorizes a change, proves deployment, or replaces an independent release
+check. The evidence commands above do not read either socket.
+
+Both Unix socket servers remain experimental. Use a private socket path per
+process. Python sends one newline-delimited JSON response and closes. Rust
+sends an initial response and accepts subsequent newline-terminated requests.
+Reconnect after EOF. Rust serves one connection at a time, with 4 KiB per
+request including newline, a one-second line deadline and write timeout,
+and up to 256 replies or ten seconds of request reading per connection.
+The standalone Rust server needs Python 3, GNU timeout and jq on PATH.
+Use the trusted assessment script. Rust checks the result envelope and target,
+caps each child output at 64 KiB and shares one timeout across assessment and
+JSON validation. This does not sandbox a custom script.
+
+Both servers accept intervals of 0.1–86400 seconds and timeouts of 1–3600
+whole seconds (defaults 5 and 120). Python marks a timeout and discards late
+results, draining the single worker before retrying. Its Git calls retain their
+own timeouts, so shutdown or recovery may take longer than the refresh timeout.
+
+Only `ready` represents a fresh observation. Before first success, expect
+`verifying` or `error` with no result or age. A failed refresh or monotonic
+age reaching interval plus timeout makes a previous observation `stale`.
+Its result, sequence and wall-clock verification timestamp remain historical.
+Only a new success clears the error and advances the sequence. Restart resets
+the in-memory history. Consumers must check state before using the result.
+
+Retain both protocols pending explicit retirement approval. Check service
+definitions, scheduled jobs and external clients for each socket, migrate
+known callers, verify their success and failure handling and preserve a
+rollback path before removal. Absence of a local listener alone cannot
+establish disuse. Keep the direct comparison independently available.

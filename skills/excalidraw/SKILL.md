@@ -51,7 +51,9 @@ from that scene.
 
 7. Run the bundled validator on every scene or library before handoff:
 
-   /home/ubuntu/.codex/skills/excalidraw/scripts/validate_scene.py path/to/file.excalidraw
+   Set `SKILL_DIR` to the directory containing this SKILL.md.
+
+   `"${SKILL_DIR:?}/scripts/validate_scene.py" path/to/file.excalidraw`
 
    Fail on duplicate IDs, malformed geometry, missing line points, broken
    image-file references, malformed text, or invalid group/custom metadata.
