@@ -43,9 +43,16 @@ previous version and local changes before upgrading.
 
 | Profile | Selection |
 |---|---|
-| `core` | 32 portable packages |
-| `project` | Core plus 2 project packages, 34 total |
-| `cloudflare` | Core plus 9 Cloudflare packages, 41 total |
+| `core` | 33 portable packages |
+| `project` | Core plus 2 project packages, 35 total |
+| `cloudflare` | Core plus 9 Cloudflare packages, 42 total |
+
+For two-level coordination, verify the same Harness policy and skills in the
+parent and each service checkout. [Coordinator](../skills/coordinator/SKILL.md)
+and [rotate](../skills/rotate/SKILL.md) use Codex chat and sidebar controls
+for authorized changes. Installation alone creates no chats and grants no
+dispatch authority. Use the project's existing coordination record to link
+each service to its current owner across rotations.
 
 **Upgrading an older `project` installation?** Harness has retired the optional
 `rpc-router` skill. Profile verification alone cannot confirm its removal.

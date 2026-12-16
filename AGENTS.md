@@ -164,10 +164,37 @@ consistency, deployment, and recovery without collapsing isolation. Replacements
 need parity, cutover, rollback, and removal conditions; temporary mitigations need
 an owner, risk, removal condition, and recovery action.
 
-Use a single agent. Do not spawn subagents, delegate execution to other agents,
-or orchestrate other chats as workers. Skills cannot grant exceptions. Independent
-tool calls may run concurrently within the task budget. The executing agent owns
-investigation, implementation, verification, integration, cleanup, and reporting.
+Use a single agent by default. The executing agent owns investigation,
+implementation, verification, integration, cleanup, and reporting within its
+authorized scope. Independent tool calls may run concurrently within the task
+budget.
+
+When the user explicitly authorizes project coordination, allow exactly two
+levels of persistent, user-owned conversations: one project coordinator and
+dedicated service owners. The coordinator owns project direction, cross-service
+agreements, assignment sequencing, shared budgets, integration and overall
+acceptance. Each service owner performs its own implementation and verification
+within its authorized service boundaries.
+
+Apply the same Harness policy, engineering standards and completion requirements
+to every participant. Respect applicable local instructions. Differences in
+model or reasoning effort do not relax these requirements.
+
+Maintain one active conversation per role and explicit, non-overlapping write
+ownership. Route cross-service requirements through the coordinator and the
+authoritative service owner. Shared repositories, workspaces, credentials or
+infrastructure confer no additional authority.
+
+Preserve action-specific authorization, unfinished obligations, cumulative
+budgets, evidence and recovery across assignments and conversation rotations.
+Verify successors before transferring responsibility. Creating or rotating
+a conversation does not authorize implementation or release.
+
+Do not spawn subagents, create temporary executor chats, delegate recursively,
+or orchestrate other chats outside the explicitly authorized two-level
+organization. Service owners cannot delegate. Skills cannot grant exceptions
+or expand authority.
+
 Use the narrowest applicable skill and retrieve context only when it can change
 a material decision.
 

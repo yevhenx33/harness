@@ -1,82 +1,343 @@
 ---
 name: rotate
-description: Prepare or carry out a Codex coordination chat rotation with a fresh successor, a verified handoff, and authorized sidebar changes.
+description: Prepare or carry out a verified conversation rotation for a standalone chat, project coordinator, service owner or complete two-level organization. Preserve ownership, open work and recovery across fresh conversations and optional model migration.
 ---
 
-# Rotate a coordination chat
+# Rotate
 
-Move the coordination role to a fresh user-owned chat while keeping the
-predecessor and its evidence accessible. Treat this as a sequential transfer
-of responsibility. The successor's first turn establishes its own context.
+Transfer responsibility to fresh user-owned conversations while preserving
+the project's organization, evidence, commitments and unfinished work.
+
+Rotation refreshes conversation context. It does not expand authority,
+reset budgets, change service boundaries or discard previous evidence.
+
+Apply the same Harness policy and applicable project instructions before
+and after rotation.
+
+## Select the rotation scope
+
+Support the following modes:
+
+| Mode | Scope |
+|---|---|
+| standalone | One independent conversation |
+| parent | The project coordinator only |
+| child <service> | One named service owner |
+| all | The coordinator and every active service owner |
+
+Resolve the intended mode from the user's request and the verified
+ownership directory. Preserve the existing standalone rotation workflow
+for conversations outside a coordinated organization.
+
+A request to rotate the current conversation applies to its established
+role. Do not infer collective rotation from a request concerning one chat.
+
+For prompt-only or planning requests, return the requested handoff or
+rotation plan. Do not change conversations or sidebar state.
+
+Perform chat creation, messaging, renaming, pinning, unpinning, archival
+and deletion only within the user's granted authority.
+
+## Resolve the target model
+
+Preserve the predecessor's model unless the user requests a different one.
+
+For a coordinated organization:
+
+- The parent uses the selected model and preserves its reasoning effort
+  unless the user explicitly changes it.
+- Children use the same selected model with Low reasoning effort.
+- All participants retain the same Harness requirements.
+
+A collective rotation may migrate the entire organization to a new model.
+
+When a requested individual rotation would leave the organization using
+inconsistent models, explain the conflict and obtain the user's decision
+before expanding the rotation scope.
+
+Resolve model and reasoning settings through supported application tools.
+Set them explicitly on creation and verify the actual successor metadata.
+
+Do not silently substitute another model, choose a different reasoning
+effort or accept an unverified fallback.
+
+Preserve response speed unless the user explicitly requests a change and
+the application supports it.
+
+## Capture the current organization
+
+Before creating successors, identify:
+
+- The active parent and service owners, when applicable.
+- Stable role identities and current chat IDs.
+- Original titles and creation timestamps.
+- Project, host, working directory and checkout.
+- Current model and reasoning effort.
+- Actual sidebar membership.
+- Shared Harness baseline and applicable local instructions.
+- Open assignments, dependencies and recovery obligations.
+- Active jobs, remaining budgets and observation windows.
+
+Resolve roles through the ownership directory and verified conversation
+context. A title alone does not establish identity.
+
+Reconcile conflicting ownership records before transferring affected roles.
+
+For collective rotation, establish one consistent view of the current
+organization. Prevent duplicate dispatch during the transfer.
+
+Do not interrupt running jobs solely because a conversation is rotating.
+Identify their continuing execution owner and determine how the successor
+will follow their progress.
 
 ## Prepare the handoff
 
-Read the relevant predecessor turns and linked closeouts. Capture in the
-successor's first prompt:
+Read relevant predecessor turns, decisions, linked closeouts and current
+ownership records.
 
-- The objective, predecessor link and any earlier chat needed for context.
-  Include the destination project, host, checkout path and applicable project
-  instructions.
-- Completed work with evidence and dates where freshness matters. Mark which
-  current facts the successor should verify at the owner or consumer boundary.
-- Open work in priority order, with the owner and next step or acceptance check
-  for each. Carry over active jobs or observation windows, recovery references,
-  explicit holds, stop conditions, and remaining budgets where applicable.
-  Follow still-running jobs through their existing owner.
-- Scope and authority for the first turn. Ask the successor to record the
-  observed state, unresolved gaps, and open work in the new chat. Include an
-  architecture and ownership map when it supports coordination. Keep refresh
-  checks bounded and read-only unless the user authorizes a different scope.
-  Keep permissions specific to the actions the user granted.
+Capture in each successor's first prompt:
 
-For prompt-only requests, return the handoff prompt. The request to draft it
-does not authorize any chat changes.
+- Its role, responsibility and predecessor link.
+- The project, host, checkout and governing instructions.
+- The shared Harness requirements.
+- Relevant architecture, contracts and ownership boundaries.
+- Completed work with evidence and dates where freshness matters.
+- Facts requiring current verification.
+- Open work in priority order, with the owner and acceptance check for each.
+- Active jobs, observation windows and remaining budgets.
+- Explicit holds, stop conditions, recovery references and unresolved gaps.
+- Scope and authority for the first turn.
 
-## Create and verify the successor
+For a parent, include the complete active service ownership directory,
+cross-service agreements, integration state and release obligations.
 
-1. On an explicit request to create a fresh chat, resolve the saved project and
-   host with the current app tools. Record the predecessor's current title
-   and creation timestamp before changing it. Create one chat with exactly
-   that title and the handoff as its first prompt. Use the requested checkout
-   mode. If creation returns a pending setup or an uncertain result,
-   reconcile it before retrying to avoid creating a duplicate.
-2. Verify the successor's chat ID, host, project and working directory.
-   Confirm its title matches the predecessor's original title.
-   Check its branch or worktree when the handoff depends on it. If the app
-   reports a different default directory, verify the intended checkout and its
-   governing instructions. A read-only mapping can proceed using explicit paths
-   in a verified checkout. Hold actions that depend on the exact checkout if
-   it cannot be verified.
-3. Pin the successor if requested. Read the actual sidebar membership to
-   confirm the pin. Follow the first turn through completion and read its
-   result. Confirm that it used the handoff, refreshed the requested current
-   facts or identified why a check is unavailable, and preserved open work and
-   constraints. Keep the predecessor as the coordination home if something
-   needed for continuity is still missing.
+For a child, include its coordinator link, service-specific assignments,
+published interfaces and dependencies.
 
-## Close the predecessor
+Reference detailed history through links. Keep the handoff concise without
+dropping information necessary for continuity.
 
-After verifying the successor and any requested pin, confirm that active
-obligations have an owner and remain accessible. Record the date the successor
-takes over coordination.
+The successor's first turn establishes its own context. Ask it to record
+the observed state, unresolved gaps and outstanding work.
 
-When authorized to rename the predecessor, use
-`name [closed $startDate - $endDate]`. Use its original title for `name`,
-its creation date for `$startDate`, and the date the successor takes over for
-`$endDate`. Format both dates as `YYYY-MM-DD` in the user's local time zone.
-Keep the same target title on retries. If either date is unavailable, report
-the gap and leave the rename pending.
+Keep initial verification bounded and read-only unless the user has
+authorized a different scope. During coordinated preparation, successors
+must not dispatch or begin new implementation before ownership transfers.
+
+## Create and verify a successor
+
+1. Resolve the saved project and host with the current application tools.
+2. Record the predecessor's original title and creation timestamp.
+3. Create one fresh conversation with the agreed title, model, reasoning
+   effort, checkout and handoff prompt.
+4. If creation returns a pending or uncertain result, reconcile application
+   state before retrying. Avoid duplicate successors.
+5. Verify the successor's chat ID, title, model, effort, project, host and
+   working directory.
+6. Verify the applicable Harness and local instructions.
+7. Verify the branch or worktree when the assignment depends on it.
+8. Follow the first turn through completion and inspect its result.
+9. Confirm that the successor understands its role, obligations, authority,
+   dependencies, evidence and remaining work.
+
+If the application reports a different default directory, verify the
+intended checkout and governing instructions. A read-only mapping may
+continue using explicit paths in a verified checkout. Hold actions that
+depend on an unverified checkout.
+
+Missing implementation evidence may remain an explicitly recorded open
+obligation. Missing continuity, identity, ownership or authority evidence
+prevents the affected transfer.
+
+Keep the predecessor responsible until the successor is verified and
+ownership is transferred.
+
+## Rotate a standalone conversation
+
+Preserve the predecessor's exact original title.
+
+Create and verify the successor using the requested model and checkout.
+
+Pin the successor when requested and verify actual sidebar membership.
+Confirm that all obligations remain accessible before closing the
+predecessor.
+
+Preserve the existing standalone naming and closure rules.
+
+## Rotate the parent
+
+Create a fresh coordinator using the project's existing canonical title.
+
+Preserve all active service-owner conversations and their assignments.
+Do not rotate children as a side effect of parent rotation.
+
+The successor must verify:
+
+- The active service ownership directory.
+- Current owner links and responsibilities.
+- Outstanding cross-service dependencies.
+- Integration, release and recovery obligations.
+- Remaining shared budgets and active observation windows.
+
+Transfer the coordinator role after verification. Update the authoritative
+parent reference and ensure existing owners can resolve the new coordinator.
+
+When authorized, notify affected owners of the new coordinator link.
+Do not treat historical links in previous prompts as current authority.
+
+Pin the successor parent and unpin the predecessor within the authorized
+sidebar scope. Verify that children remain unpinned.
+
+## Rotate a service owner
+
+Identify the service through its stable identity and active owner record.
+
+Create a fresh owner using its canonical service name, the current parent
+model and Low reasoning effort.
+
+Include the current coordinator link and the service's complete outstanding
+obligations.
+
+Verify that the successor understands its service boundaries, existing
+assignments, dependencies, worktrees, evidence and recovery requirements.
+
+Keep the successor unpinned.
+
+Transfer only that service's active ownership entry. Preserve the parent,
+all other owner identities and their assignments.
+
+Confirm that the coordinator can resolve the successor through the
+authoritative ownership directory.
+
+## Rotate the complete organization
+
+Rotate the parent and every active service owner as one coordinated transfer.
+
+Use the selected target model for the entire successor organization.
+Preserve parent effort unless explicitly changed. Set children to Low.
+
+### Prepare
+
+1. Capture the complete current ownership directory and outstanding work.
+2. Identify active jobs, assignment checkpoints and remaining budgets.
+3. Establish a handoff point that prevents duplicate execution or dispatch.
+4. Resolve the requested target model and applicable reasoning settings.
+
+### Create
+
+5. Create the successor parent first in preparation mode.
+6. Verify its identity, project, model, effort, checkout and initial handoff.
+7. Create successor children using their canonical service names and the
+   new parent link.
+8. Verify each child's identity, model, effort, instructions, service scope,
+   first-turn result and unpinned state.
+
+Keep predecessor roles authoritative throughout preparation. Successors
+must not independently resume implementation or issue assignments.
+
+### Reconcile
+
+9. Assemble the proposed successor ownership directory.
+10. Verify that every original service has exactly one successor, every
+    active assignment has a continuing owner, and all required evidence,
+    jobs, budgets and recovery assets remain accessible.
+11. Provide the completed successor directory to the new parent through
+    an authorized coordination record or message.
+12. Confirm that the new parent acknowledges the complete organization,
+    its obligations and its unresolved work.
+
+### Transfer
+
+13. Transfer active ownership through one authoritative update of the
+    organization record. Where the record cannot be updated atomically,
+    keep dispatch paused until the complete update is reconciled.
+14. Verify that only the successor organization is active.
+15. Confirm that the new parent and children resolve the same current
+    ownership directory.
+16. Apply the authorized sidebar changes and close predecessor chats.
+
+Do not declare collective rotation complete while any required role,
+ownership reference or handoff remains unresolved.
+
+## Handle failures and interrupted rotations
+
+If preparation fails, preserve the predecessor organization as authoritative.
+Keep verified successors available for reconciliation without assigning
+duplicate work.
+
+Resume at the missing or invalid step. Reuse verified evidence while its
+inputs and assumptions remain valid.
+
+If a transfer result is uncertain, inspect the authoritative ownership
+record before retrying, dispatching or closing predecessors.
+
+If ownership has already transferred, preserve the current verified owner
+and reconcile remaining sidebar or closure work separately.
+
+A late result from a predecessor may be retained as evidence. It does not
+restore the predecessor's authority or establish completion independently.
+
+If ownership cannot be established, hold affected execution, preserve both
+conversations and report the exact unresolved decision.
+
+Do not reset deadlines, restart observation windows, abandon worktrees,
+discard recovery assets or repeat completed implementation during recovery.
+
+## Close predecessors
+
+After verifying the successor and confirming the transfer, record the
+date on which the successor takes responsibility.
+
+When authorized to rename the predecessor, use:
+
+    name [closed $startDate - $endDate]
+
+Use the predecessor's original title for `name`, its creation date for
+`$startDate`, and the date the successor takes over for `$endDate`.
+
+Format both dates as `YYYY-MM-DD` in the user's local time zone.
+Keep the same target title on retries.
+
+If either date is unavailable, report the gap and leave the rename pending.
 
 Unpin the predecessor when authorized. Preserve its transcript and link.
 Archival and deletion require separate scope.
 
-Use the supported sidebar tools by chat ID and host. In Codex, the move to
-`pinned` pins a chat, and a move to `chats` returns it to ordinary chats.
-After the changes, read back the title and sidebar membership of both chats.
-If a sidebar operation fails or loses confirmation, re-read state when the
-connection recovers and retry only the missing authorized change. If the state
-is still unavailable, report the exact step as unverified. Keep both chats
-accessible for recovery.
+Use supported sidebar controls by chat ID and host. Resolve the current
+application interface for pinning and unpinning. Do not assume a sidebar
+section identifier from an earlier application version.
 
-Report links to both chats, the coordination home, and any pending handoff or
-sidebar checks.
+For coordinated organizations, the final sidebar state is:
+
+- The active parent is pinned.
+- Active service owners are unpinned.
+- Closed predecessors are unpinned.
+- Unrelated sidebar entries are preserved.
+
+Do not pin a service owner during rotation, including temporary preparation.
+
+After authorized changes, read back the title and actual sidebar membership
+of every affected conversation.
+
+If a sidebar operation fails or loses confirmation, re-read state when
+the connection recovers and retry only the missing authorized operation.
+
+Keep conversations accessible for recovery. Report unverified sidebar
+changes separately from verified ownership transfers.
+
+## Report
+
+Report the rotation outcome, active coordination home and unresolved work.
+
+For a single rotation, provide links to the predecessor and successor.
+
+For collective rotation, provide the complete mapping:
+
+| Role | Previous chat | Active chat | Model | Effort | Sidebar | Handoff |
+|---|---|---|---|---|---|---|
+
+Include model changes, ownership verification, preserved obligations,
+remaining budgets, active jobs and any incomplete closure or sidebar work.
+
+Distinguish prepared successors, transferred ownership and completed
+sidebar cleanup. Claim only the stages directly verified.
