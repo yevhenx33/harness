@@ -17,6 +17,36 @@ jobs:
     env:
       HARNESS_RELEASE_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
     steps:
+      # Optional startup trial. No checkout, source input, build or credentials.
+      - name: Probe native toolchain startup
+        working-directory: ${{ runner.temp }}
+        continue-on-error: true
+        shell: bash
+        run: |
+          mkdir probe
+          cd probe
+          exec 8>lock
+          flock 8
+          date +%s%3N > start
+          env -i HOME="$HOME" PATH="$HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin" \
+            RUNNER_TRACKING_ID="$RUNNER_TRACKING_ID" setsid timeout -s KILL 5s bash -c '
+              probe() {
+                /usr/bin/time -ao timing -f "${1##*/} $2 ${3:-}: %e s, %F major faults, exit %x" "$@"
+              }
+              probe rustc --print target-cpus >/dev/null & compiler=$!
+              probe cc --version >/dev/null
+              probe ld --version >/dev/null
+              probe cargo --version >/dev/null
+              lib=$(probe rustc --print target-libdir)
+              if [[ -x "$lib/../bin/rust-lld" ]]; then
+                probe "$lib/../bin/rust-lld" -flavor gnu --version >/dev/null
+              fi
+              wait "$compiler"
+              echo "Probe finished after $(($(date +%s%3N)-$(cat start))) ms" >> timing
+              touch done
+            ' </dev/null >/dev/null 2>&1 &
+          echo "$!" > pid
+
       # Overlap the two bounded metadata reads and download with checkout.
       # Only this step has the read token. Never execute checkout code here.
       - name: Fetch candidate build
@@ -83,7 +113,21 @@ jobs:
       # the credential-bearing worker (or either curl child) holds this lock.
       - name: Join build fetch
         working-directory: ${{ runner.temp }}
-        run: flock -w 30 fetch.lock true
+        run: |
+          flock -w 30 fetch.lock true
+          # Never wait for optional warming. Stop its private process group
+          # at the fetch boundary and confirm all inherited locks closed.
+          if [[ -s probe/pid ]]; then
+            if ! flock -n probe/lock true; then
+              kill -KILL -- "-$(cat probe/pid)" 2>/dev/null || true
+              flock -w 1 probe/lock true
+              echo "Probe stopped at fetch join after $(($(date +%s%3N)-$(cat probe/start))) ms"
+            elif [[ ! -f probe/done ]]; then
+              echo "Probe unavailable or timed out"
+            fi
+            if [[ -f probe/timing ]]; then cat probe/timing; fi
+            rm -rf -- probe
+          fi
 
       - name: Admit trusted main build
         working-directory: ${{ runner.temp }}
@@ -114,6 +158,7 @@ jobs:
 
       - name: Verify harness
         env:
+          CARGO_CACHE_RUSTC_INFO: "0"
           HARNESS_VERIFY_CACHE: ${{ runner.temp }}/verify/build
           CARGO_HOME: ${{ runner.temp }}/verify/crates
         run: time python3 scripts/verify_harness.py
