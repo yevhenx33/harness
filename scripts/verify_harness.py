@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 import argparse
 import fcntl
 import hashlib
@@ -41,7 +42,7 @@ def checks(build: Path, target: Path | None = None) -> tuple[tuple[str, tuple[st
         ("skill-discovery-tests", (*cargo_test, "harness-skill-discovery")),
         ("harness-evidence-tests", (*cargo_test, "harness-evidence")),
         ("policy-integrity", (sys.executable, "scripts/verify_policy.py")),
-        ("tests", (sys.executable, "-m", "unittest", "discover", "-s", "tests", "-v")),
+        ("tests", (sys.executable, "-B", "scripts/run_python_tests.py")),
     )
 
 
@@ -74,7 +75,8 @@ OUTPUT = threading.Lock()
 
 def run_checks(inventory: tuple) -> list[str]:
     environment = os.environ | {"PYTHONDONTWRITEBYTECODE": "1"}
-    for name in ("HARNESS_CATALOG_BIN", "HARNESS_SYNC_SERVER_BIN", "HARNESS_VERIFY_CACHE", "CARGO_TARGET_DIR"):
+    for name in ("HARNESS_CATALOG_BIN", "HARNESS_SYNC_SERVER_BIN", "HARNESS_VERIFY_CACHE",
+                 "HARNESS_CI_RESTORED", "CARGO_TARGET_DIR"):
         environment.pop(name, None)
     cargo_environment = environment.copy()
     cargo_environment.setdefault("CARGO_PROFILE_TEST_DEBUG", "0")
@@ -147,7 +149,7 @@ MAX_TARGET_BYTES = 768 * 1024 * 1024
 MAX_ENTRIES = 20_000
 
 
-def fingerprint(files) -> bytes:
+def fingerprint(files, sources=None) -> bytes:
     digest = hashlib.sha256()
     remaining = MAX_TARGET_BYTES
     contents = {}
@@ -163,6 +165,8 @@ def fingerprint(files) -> bytes:
             with path.open("rb") as source:
                 contents[identity] = hashlib.file_digest(source, "sha256").digest()
         digest.update(os.fsencode(path) + b"\0" + str(info.st_mode).encode() + b"\0" + contents[identity])
+        if sources is not None and path.suffix == ".rs":
+            sources[path] = info
     return digest.digest()
 
 
@@ -184,7 +188,7 @@ def files_under(root: Path) -> list[Path]:
     return sorted(files)
 
 
-def build_inputs() -> tuple[bytes, ...]:
+def build_inputs(sources=None) -> tuple[bytes, ...]:
     # Bind the target to this checkout, dependency graph and native toolchain.
     # Do not record credentials or unrelated environment values.
     cargo_home = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo"))
@@ -215,8 +219,8 @@ def build_inputs() -> tuple[bytes, ...]:
                    "CARGO_HOME", "CARGO_ENCODED_RUSTFLAGS", "CARGO_INCREMENTAL"} or key.startswith(
                        ("CARGO_BUILD_", "CARGO_PROFILE_", "CARGO_TARGET_", "ZSTD_", "PKG_CONFIG_")):
             digest.update(os.fsencode(key + "=" + os.environ[key]) + b"\0")
-    shared = fingerprint(ROOT / "scripts" / name for name in ("verify_release.rs", "skill_profiles.rs"))
-    return (digest.digest(), *(fingerprint(files_under(ROOT / "tools" / name)) +
+    shared = fingerprint((ROOT / "scripts" / name for name in ("verify_release.rs", "skill_profiles.rs")), sources)
+    return (digest.digest(), *(fingerprint(files_under(ROOT / "tools" / name), sources) +
                               (shared if name == "skill-discovery" else b"") for name in PACKAGES))
 
 
@@ -252,7 +256,53 @@ def reset_target(target: Path) -> None:
     (target / ".harness-owner").write_bytes(OWNER)
 
 
-def refresh(target: Path, seal: Path, inputs: tuple[bytes, ...]) -> bool:
+def restored_checkout(cache: Path) -> bool:
+    # The workflow supplies this signal only after validating the archive's
+    # provenance and digest. A local cache hit alone grants no timestamp edits.
+    runner_temp = os.environ.get("RUNNER_TEMP")
+    return (os.environ.get("HARNESS_CI_RESTORED") == "1"
+            and os.environ.get("GITHUB_ACTIONS") == "true"
+            and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
+            and os.environ.get("GITHUB_WORKSPACE") == str(ROOT)
+            and bool(runner_temp) and cache.is_relative_to(runner_temp))
+
+
+def align_checkout(sources: dict[Path, os.stat_result], unchanged: set[str]) -> None:
+    # Checkout time is newer than a restored build. Only backdate verified
+    # Rust inputs of unchanged packages. Never touch Cargo's private metadata.
+    with ExitStack() as stack:
+        handles = []
+        dirs = {}
+        for path, original in sources.items():
+            parts = path.relative_to(ROOT).parts
+            package = "skill-discovery" if parts[0] == "scripts" else parts[1]
+            if package not in unchanged:
+                continue
+            parent = ROOT
+            for part in ("", *parts[:-1]):
+                directory = parent / part
+                if directory not in dirs:
+                    if len(dirs) + len(handles) >= 128:
+                        raise ValueError("too many checkout inputs")
+                    fd = os.open(part or ROOT, os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dirs.get(parent))
+                    stack.callback(os.close, fd)
+                    dirs[directory] = fd
+                parent = directory
+            if len(dirs) + len(handles) >= 128:
+                raise ValueError("too many checkout inputs")
+            fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dirs[parent])
+            stack.callback(os.close, fd)
+            info = os.fstat(fd)
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1
+                    or not os.path.samestat(info, original) or info.st_ctime_ns != original.st_ctime_ns):
+                raise ValueError("unsafe or changed checkout input")
+            handles.append((fd, info.st_atime_ns))
+        for fd, atime in handles:
+            os.utime(fd, ns=(atime, 1_000_000_000))
+        print(f"cargo cache: aligned {len(handles)} verified checkout sources", file=sys.stderr)
+
+
+def refresh(target: Path, seal: Path, inputs: tuple[bytes, ...], sources=None) -> bool:
     # Validate product bytes (including Cargo metadata), not timestamps.
     if target.exists() or target.is_symlink():
         validate_target(target)
@@ -268,17 +318,23 @@ def refresh(target: Path, seal: Path, inputs: tuple[bytes, ...]) -> bool:
         except ValueError:
             intact = False
         if intact:
-            if previous.startswith(b"".join(inputs)):
+            offset = len(inputs[0])
+            dirty = set()
+            for name, key in zip(PACKAGES, inputs[1:], strict=True):
+                if not previous.startswith(key, offset):
+                    dirty.add(name)
+                offset += len(key)
+            if sources:
+                align_checkout(sources, PACKAGES.keys() - dirty)
+            if not dirty:
                 print("cargo cache: validated", file=sys.stderr)
                 return False
             seal.unlink()
-            offset = len(inputs[0])
-            for package, key in zip(PACKAGES.values(), inputs[1:], strict=True):
-                if not previous.startswith(key, offset):
-                    print(f"cargo cache: rebuilding {package}", file=sys.stderr)
-                    subprocess.run(["cargo", "clean", "--frozen", "--target-dir", str(target), "-p", package],
-                                   cwd=ROOT, timeout=30, check=True)
-                offset += len(key)
+            for name in sorted(dirty):
+                package = PACKAGES[name]
+                print(f"cargo cache: rebuilding {package}", file=sys.stderr)
+                subprocess.run(["cargo", "clean", "--frozen", "--target-dir", str(target), "-p", package],
+                               cwd=ROOT, timeout=30, check=True)
             return True
     seal.unlink(missing_ok=True)
     reset_target(target)
@@ -301,8 +357,9 @@ def verify_cargo(build: Path, cache: Path | None, prepare: bool) -> list[str]:
                 raise ValueError("cache directory must be private")
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             target, seal = cache / "harness-target-v1", cache / "harness-seal-v1"
-            inputs = build_inputs()
-            changed = refresh(target, seal, inputs)
+            sources = {} if restored_checkout(cache) else None
+            inputs = build_inputs(sources)
+            changed = refresh(target, seal, inputs, sources)
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             print(f"cargo cache disabled: {error}", file=sys.stderr)
             return ["cache-required-for-prepare"] if prepare else cargo_checks(build, None, False)
@@ -311,13 +368,18 @@ def verify_cargo(build: Path, cache: Path | None, prepare: bool) -> list[str]:
         try:
             if inputs != build_inputs():
                 raise ValueError("Cargo inputs changed during verification")
-            if (changed or prepare) and not failures:
+            if (changed or prepare or sources is not None) and not failures:
                 # A freshly checked-out source can cause Cargo to rebuild on
                 # restored targets even when our content identity matched.
                 products = fingerprint(files_under(target))
-                seal.unlink(missing_ok=True)
-                with seal.open("xb") as record:
-                    record.write(b"".join(inputs) + products)
+                expected = b"".join(inputs) + products
+                if not changed and seal.read_bytes() == expected:
+                    print("cargo cache: unchanged", file=sys.stderr)
+                else:
+                    seal.unlink(missing_ok=True)
+                    with seal.open("xb") as record:
+                        record.write(expected)
+                    print("cargo cache: sealed", file=sys.stderr)
             elif failures:
                 reset_target(target)
                 seal.unlink(missing_ok=True)

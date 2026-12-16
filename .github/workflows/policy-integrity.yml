@@ -17,6 +17,58 @@ jobs:
     env:
       HARNESS_RELEASE_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
     steps:
+      # Overlap the two bounded metadata reads and download with checkout.
+      # Only this step has the read token. Never execute checkout code here.
+      - name: Fetch candidate build
+        working-directory: ${{ runner.temp }}
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ -n "$GH_TOKEN" ]] || exit 0
+          umask 077
+          exec 9>fetch.lock
+          flock 9
+          mkdir fetch
+          cd fetch
+          (
+            start=$(date +%s%3N)
+            api="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions"
+            get() {
+              curl -qfsSL --proto '=https' --max-time 10 --max-filesize "$2" \
+                -H "Authorization: Bearer $GH_TOKEN" "$api/$1"
+            }
+            query='branch=main&event=push&status=success&exclude_pull_requests=true&per_page=30'
+            get "workflows/policy-integrity.yml/runs?$query" 4194304 > runs & pid=$!
+            get 'artifacts?per_page=30' 1048576 > artifacts
+            wait "$pid"
+            metadata=$(date +%s%3N)
+            echo "Metadata: $((metadata-start)) ms" > timing
+            # Names alone are PR-controlled. Join immutable IDs and SHAs to
+            # successful pushes of this workflow in the same repository.
+            jq -er --slurpfile runs runs --argjson repo "$GITHUB_REPOSITORY_ID" \
+              --arg prefix "harness-v1-$RUNNER_OS-$RUNNER_ARCH-" '
+              first(.artifacts[] as $a | $runs[0].workflow_runs[] |
+                select(.event == "push" and .head_branch == "main" and .conclusion == "success"
+                  and .path == ".github/workflows/policy-integrity.yml"
+                  and .repository.id == $repo and .head_repository.id == $repo
+                  and .id == $a.workflow_run.id and .head_sha == $a.workflow_run.head_sha
+                  and $a.workflow_run.repository_id == $repo and $a.workflow_run.head_repository_id == $repo
+                  and $a.workflow_run.head_branch == "main"
+                  and ($a.name | test("^" + $prefix + "[0-9a-f]{64}$"))
+                  and $a.expired == false and $a.size_in_bytes > 0 and $a.size_in_bytes <= 100663296) |
+                [$a.id,$a.digest,.head_sha] | @tsv)' artifacts > candidate
+            read -r id digest sha < candidate
+            [[ "$id" =~ ^[0-9]+$ && "$digest" =~ ^sha256:[0-9a-f]{64}$ && "$sha" =~ ^[0-9a-f]{40}$ ]]
+            download=$(date +%s%3N)
+            get "artifacts/$id/zip" 100663296 > build.zip
+            unset GH_TOKEN
+            echo "Download: $(($(date +%s%3N)-download)) ms" >> timing
+            echo "${digest#sha256:}  build.zip" | sha256sum --check
+            echo "$sha" > ready
+          ) </dev/null >fetch.log 2>&1 &
+
       - name: Check out repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -26,85 +78,74 @@ jobs:
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.11"
-      # A PR can populate its own Actions cache scope. Only accept an artifact
-      # from this workflow's successful main push at the exact trusted base.
-      - name: Identify build inputs
-        id: inputs
+
+      # Required even after a fetch error. No checkout code may run while
+      # the credential-bearing worker (or either curl child) holds this lock.
+      - name: Join build fetch
+        working-directory: ${{ runner.temp }}
+        run: flock -w 30 fetch.lock true
+
+      - name: Admit trusted main build
+        working-directory: ${{ runner.temp }}
+        shell: bash
+        continue-on-error: true
+        run: |
+          [[ -d fetch ]] || exit 0
+          trap 'rm -rf -- fetch' EXIT
+          if [[ -f fetch/timing ]]; then cat fetch/timing; fi
+          if [[ ! -s fetch/ready ]]; then echo "Cold build: no verified artifact"; exit 0; fi
+          read -r sha < fetch/ready
+          [[ "$HARNESS_RELEASE_BASE" =~ ^[0-9a-f]{40}$ ]]
+          git --no-replace-objects -C "$GITHUB_WORKSPACE" merge-base --is-ancestor "$sha" "$HARNESS_RELEASE_BASE"
+          git --no-replace-objects -C "$GITHUB_WORKSPACE" diff --quiet "$sha" HEAD -- Cargo.lock Cargo.toml 'tools/*/Cargo.toml'
+          [[ "$(unzip -Z1 fetch/build.zip)" == build.tar.zst ]]
+          mkdir -m 700 fetch/incoming fetch/incoming/build fetch/incoming/crates
+          # Cap expanded data as well as transfer (768 MiB plus tar headers).
+          unzip -p fetch/build.zip build.tar.zst | zstd -qd | head -c 838860800 |
+            tar -xpf - -C fetch/incoming
+          build=fetch/incoming/build
+          # A v1 seal contains five SHA-256 values. The verifier checks the bytes.
+          [[ -f "$build/harness-target-v1/.harness-owner" && -f "$build/harness-seal-v1" ]]
+          [[ $(stat -c %s "$build/harness-seal-v1") == 160 ]]
+          cp "$build/harness-seal-v1" fetch/incoming/prior-seal
+          mv -T fetch/incoming verify
+          echo "HARNESS_CI_RESTORED=1" >> "$GITHUB_ENV"
+          echo "Restored trusted main build from $sha"
+
+      - name: Verify harness
+        env:
+          HARNESS_VERIFY_CACHE: ${{ runner.temp }}/verify/build
+          CARGO_HOME: ${{ runner.temp }}/verify/crates
+        run: time python3 scripts/verify_harness.py
+
+      - name: Package changed build
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        id: package
         continue-on-error: true
         shell: bash
         run: |
+          # The verifier's seal covers both inputs and product contents.
+          seal="$RUNNER_TEMP/verify/build/harness-seal-v1"
+          [[ -s "$seal" ]]
+          if cmp -s "$RUNNER_TEMP/verify/prior-seal" "$seal"; then echo "Unchanged build"; exit 0; fi
           rustc -Vv > "$RUNNER_TEMP/toolchain"
           cargo -V >> "$RUNNER_TEMP/toolchain"
           key=$(cat "$RUNNER_TEMP/toolchain" Cargo.lock | sha256sum | cut -d' ' -f1)
-          echo "name=harness-v1-$RUNNER_OS-$RUNNER_ARCH-$key" >> "$GITHUB_OUTPUT"
-
-      - name: Restore trusted main build
-        if: steps.inputs.outcome == 'success'
-        timeout-minutes: 1
-        continue-on-error: true
-        working-directory: ${{ runner.temp }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          NAME: ${{ steps.inputs.outputs.name }}
-        shell: bash
-        run: |
-          if [[ -z "$GH_TOKEN" ]]; then echo "Cold build: no artifact access"; exit 0; fi
-          [[ "$HARNESS_RELEASE_BASE" =~ ^[0-9a-f]{40}$ ]]
-          api="repos/$GITHUB_REPOSITORY/actions"
-          query="branch=main&event=push&status=success&head_sha=$HARNESS_RELEASE_BASE&per_page=1"
-          run=$(gh api "$api/workflows/policy-integrity.yml/runs?$query" --jq '.workflow_runs[0].id // empty')
-          if [[ -z "$run" ]]; then echo "Cold build: no successful main base"; exit 0; fi
-          metadata=$(gh api "$api/runs/$run/artifacts?name=$NAME" |
-            jq -r --arg name "$NAME" '.artifacts[] | select(.name == $name and .expired == false and .size_in_bytes <= 100663296) | [.id,.digest] | @tsv')
-          if [[ -z "$metadata" ]]; then echo "Cold build: no matching artifact"; exit 0; fi
-          read -r id digest <<< "$metadata"
-          [[ "$id" =~ ^[0-9]+$ && "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
-          gh api "$api/artifacts/$id/zip" > build.zip
-          unset GH_TOKEN
-          echo "${digest#sha256:}  build.zip" | sha256sum --check
-          mkdir -m 700 incoming incoming/build incoming/crates
-          unzip -p build.zip build.tar.zst | tar --zstd -xpf - -C incoming
-          mv incoming verify
-          echo "Restored main run $run artifact $id"
-
-      # Validate reuse or bootstrap missing locked Cargo artifacts. No checks
-      # run here, including on the first PR before main has saved a build.
-      - name: Prepare Cargo build
-        id: prepare
-        env: &build-env
-          HARNESS_VERIFY_CACHE: ${{ runner.temp }}/verify/build
-          CARGO_HOME: ${{ runner.temp }}/verify/crates
-        run: |
-          mkdir -p -m 700 "$HARNESS_VERIFY_CACHE" "$CARGO_HOME"
-          time python3 -B scripts/verify_harness.py --prepare
-
-      - name: Verify harness
-        # A failed bootstrap remains red and must not suppress the other gates.
-        if: ${{ !cancelled() && steps.prepare.outcome != 'skipped' }}
-        env: *build-env
-        run: time python3 scripts/verify_harness.py
-
-      - name: Package reusable build outputs
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.inputs.outcome == 'success'
-        id: package
-        continue-on-error: true
-        working-directory: ${{ runner.temp }}/verify
-        run: |
-          # Only the sealed target and public crates.io inputs. Never archive
-          # Cargo home, credentials, checkout, test output or runner settings.
+          cd "$RUNNER_TEMP/verify"
           files=(build/harness-target-v1 build/harness-seal-v1 crates/registry/{cache,index,src}/index.crates.io-*)
-          # 768 MiB raw, 96 MiB transfer including the outer ZIP.
           bytes=$(du -sbc "${files[@]}" | tail -1 | cut -f1)
           if (( bytes > 805306368 )); then echo "Skipping oversized build"; exit 0; fi
           tar -I 'zstd -3 --long=27 -T2' -cf ../build.tar.zst "${files[@]}"
-          if (( $(stat -c %s ../build.tar.zst) < 100000000 )); then echo 'ready=true' >> "$GITHUB_OUTPUT"; fi
+          if (( $(stat -c %s ../build.tar.zst) < 100000000 )); then
+            echo "name=harness-v1-$RUNNER_OS-$RUNNER_ARCH-$key" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Save main build
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.package.outputs.ready == 'true'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.package.outputs.name != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         continue-on-error: true
         with:
-          name: ${{ steps.inputs.outputs.name }}
+          name: ${{ steps.package.outputs.name }}
           path: ${{ runner.temp }}/build.tar.zst
           compression-level: 0
           retention-days: 7

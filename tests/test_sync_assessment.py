@@ -8,6 +8,7 @@ import subprocess
 import sys
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -144,15 +145,21 @@ class SyncAssessmentTest(unittest.TestCase):
         codex.assert_not_called()
 
     def test_status_socket_clients(self) -> None:
-        binary = self.root / "sync-server"
-        subprocess.run(["rustc", "--edition=2021", "scripts/serve_sync_status.rs", "-o", binary],
-                       cwd=ROOT, check=True, timeout=60)
-        for adapter, command in (
-            ("python", [sys.executable, "-B", "scripts/serve_sync_status.py"]),
-            ("rust", [binary]),
-        ):
-            with self.subTest(adapter=adapter):
-                self.exercise_socket(adapter, command)
+        def rust_client() -> None:
+            binary = self.root / "sync-server"
+            subprocess.run(["rustc", "--edition=2021", "scripts/serve_sync_status.rs", "-o", binary],
+                           cwd=ROOT, check=True, timeout=60)
+            self.exercise_socket("rust", [binary])
+
+        # Each adapter owns its checkout, remote and socket. Overlap the single
+        # compile with Python, and report both outcomes on the unittest thread.
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            rust = pool.submit(rust_client)
+            python = pool.submit(self.exercise_socket, "python",
+                                 [sys.executable, "-B", "scripts/serve_sync_status.py"])
+            for adapter, result in (("python", python), ("rust", rust)):
+                with self.subTest(adapter=adapter):
+                    result.result()
 
     def exercise_socket(self, adapter, command) -> None:
         target = self.target(adapter, "upstream", "release/next")
@@ -162,7 +169,7 @@ class SyncAssessmentTest(unittest.TestCase):
         offline = remote.with_suffix(".offline")
         remote.rename(offline)
         server = subprocess.Popen([
-            *command, "--socket", path, "--interval", "0.2", "--timeout", "3",
+            *command, "--socket", path, "--interval", "0.1", "--timeout", "3",
             "--root", target.root, "--remote", target.remote, "--branch", target.branch,
         ], cwd=ROOT)
 

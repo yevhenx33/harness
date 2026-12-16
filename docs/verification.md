@@ -15,6 +15,8 @@ never cached. A failed prerequisite blocks its dependent checks and fails
 the run. Independent checks continue. Up to six groups run concurrently.
 Five handle independent checks and their prerequisites. The sixth runs the
 two Cargo test commands in sequence with up to two build jobs each.
+The Python gate discovers tests once and runs up to two suites at a time.
+A skipped test, missing result or failed worker fails the gate.
 
 Each gate has a 300-second timeout. On timeout the verifier kills the gate’s
 process group. Detached descendants may survive. Check for remaining users
@@ -28,7 +30,7 @@ separately. For a focused catalog check, run
 
 ## Build reuse
 
-For a trusted checkout, optionally run `python3 -B scripts/verify_harness.py --prepare`
+For a trusted local checkout, optionally run `python3 -B scripts/verify_harness.py --prepare`
 before the first full run. This compiles the two locked Cargo test packages
 with `--no-run`. It runs **no tests or verification gates**. Run the full
 command above afterward. Each full run rebuilds the standalone Rust binaries.
@@ -66,14 +68,29 @@ CARGO_PROFILE_TEST_DEBUG=2 CARGO_PROFILE_TEST_INCREMENTAL=true \
 
 ## CI trust boundary
 
-In CI reuse requires an explicit cache path. The [workflow](../.github/workflows/policy-integrity.yml)
-uses a runner-local directory and the PR base or previous push commit as the
-trusted baseline. It accepts a matching build artifact only from this workflow’s
-successful `main` push at that exact commit. It checks the artifact digest before
-extraction. A missing or rejected artifact triggers a fresh build. CI runs
-preparation and full verification separately. A failed preparation still
-fails the job even if the full run succeeds. Only successful `main` pushes
-can save build artifacts for reuse, with seven-day retention.
+The [workflow](../.github/workflows/policy-integrity.yml) runs the full verifier
+once, without a separate `--prepare` step. A cold run includes compilation.
+The release check always uses the PR base or the previous push commit.
+
+The workflow overlaps a bounded search for reusable builds with other setup.
+It accepts artifacts only from successful `main` pushes of this workflow at
+the trusted base or a confirmed ancestor. An older build never changes the
+release baseline. The workflow checks the artifact digest before extraction.
+A missing or rejected artifact triggers a fresh build.
+
+On a trusted CI restore, the verifier can adjust timestamps of unchanged
+source files after validating the inputs and restored build. This helps prevent
+unnecessary rebuilds after checkout. Local verification leaves source
+timestamps untouched. Only successful `main` pushes can publish cold or changed
+builds. Reusing an unchanged build does not renew its seven-day retention.
+
+## Reading CI timings
+
+The timed verifier step covers the command itself. For the whole job, use
+GitHub Actions job timestamps (`started_at` to `completed_at`). For end-to-end
+time, measure from workflow creation to conclusion, including queueing, setup,
+artifact transfer and teardown. Overlapping steps cannot be added to recover
+elapsed time.
 
 ## Policy releases
 
