@@ -39,7 +39,6 @@ web-perf
 [project]
 blueprint-methods
 experience-backward-product-design
-rpc-router
 
 [cloudflare]
 agents-sdk

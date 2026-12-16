@@ -1,47 +1,47 @@
 # name	class	source
-# Class describes custody at admission. Unknown origins and unverified upstream revisions remain unknown.
+# Harness@<full commit> (docs/provenance.md) records admission plus a scoped maintainer attestation.
+# See docs/provenance.md for evidence and the separate authorship and redistribution questions.
 # Cloudflare attribution follows the local skill lock. Preserve upstream notices and review local edits separately.
 # Category: Investigation and planning
 backlog	harness	Harness@8fa2c05
 board	harness	Harness@f00b8aa
 clean	harness	Harness@08b41db
 deep-review	harness	Harness@33ace59
-map	unknown	Harness@435aa1c
-read	unknown	Harness@435aa1c
+map	harness	Harness@435aa1cea0fd6d34243d3ee563272894f1b63058 (docs/provenance.md)
+read	harness	Harness@435aa1cea0fd6d34243d3ee563272894f1b63058 (docs/provenance.md)
 scrutiny	harness	Harness@4a6771d
 untangle	harness	Harness@945f954
 # Category: Coordination and delivery
-github	unknown	Harness@435aa1c
-implementation-slice	unknown	Harness@435aa1c
+github	harness	Harness@435aa1cea0fd6d34243d3ee563272894f1b63058 (docs/provenance.md)
+implementation-slice	harness	Harness@435aa1cea0fd6d34243d3ee563272894f1b63058 (docs/provenance.md)
 ns	harness	Harness@36994c5
 rotate	harness	Harness@39d9d62
 tiered-reasoning	harness	Harness@7848ed5
 # Category: Architecture and reasoning
-architecture	unknown	Harness@435aa1c
+architecture	harness	Harness@435aa1cea0fd6d34243d3ee563272894f1b63058 (docs/provenance.md)
 atomic-inversion-brutalism	harness	Harness@f9fa0a6
-blueprint-methods	unknown	Harness#23
-contract	unknown	Harness#23
+blueprint-methods	harness	Harness@88ee93cbcad60f1097ee2abedbd21f8691ff293c (docs/provenance.md)
+contract	harness	Harness@88ee93cbcad60f1097ee2abedbd21f8691ff293c (docs/provenance.md)
 rubik	harness	Harness@e64081a
-solve-from-first-principles	unknown	Harness#23
+solve-from-first-principles	harness	Harness@88ee93cbcad60f1097ee2abedbd21f8691ff293c (docs/provenance.md)
 structural-factorization	harness	Harness@df727e3
 # Category: Data and reliability
-anchor-rpc-witness	unknown	Harness#23
-current-history-delta	unknown	Harness#23
+anchor-rpc-witness	harness	Harness@88ee93cbcad60f1097ee2abedbd21f8691ff293c (docs/provenance.md)
+current-history-delta	harness	Harness@88ee93cbcad60f1097ee2abedbd21f8691ff293c (docs/provenance.md)
 dst	harness	Harness@fe89db1
-rpc-router	owner	RLD-Labs/rpc-router
 # Category: Performance and experiments
-budget	unknown	Harness#23
-latency-optimization	unknown	Harness#23
-me	unknown	Harness#23
-montecarlo	unknown	Harness#23
+budget	harness	Harness@88ee93cbcad60f1097ee2abedbd21f8691ff293c (docs/provenance.md)
+latency-optimization	harness	Harness@88ee93cbcad60f1097ee2abedbd21f8691ff293c (docs/provenance.md)
+me	harness	Harness@88ee93cbcad60f1097ee2abedbd21f8691ff293c (docs/provenance.md)
+montecarlo	harness	Harness@88ee93cbcad60f1097ee2abedbd21f8691ff293c (docs/provenance.md)
 web-perf	imported	cloudflare/skills
 # Category: Product and communication
-attention-weighted-narrative	unknown	Harness#23
+attention-weighted-narrative	harness	Harness@88ee93cbcad60f1097ee2abedbd21f8691ff293c (docs/provenance.md)
 audience-expertise	harness	Harness@bd14b30
 effective-writing	harness	Harness@45c0a91
-excalidraw	unknown	Harness#50
-experience-backward-product-design	unknown	Harness#23
-mockup	unknown	Harness#50
+excalidraw	harness	Harness@4c73b90938d4dedcf73f95d82b476fdebb752282 (docs/provenance.md)
+experience-backward-product-design	harness	Harness@88ee93cbcad60f1097ee2abedbd21f8691ff293c (docs/provenance.md)
+mockup	harness	Harness@4c73b90938d4dedcf73f95d82b476fdebb752282 (docs/provenance.md)
 # Category: Cloudflare development and operations
 agents-sdk	imported	cloudflare/skills
 cloudflare-email-service	imported	cloudflare/skills

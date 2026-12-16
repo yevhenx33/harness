@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import socket
 import subprocess
 import sys
 import time
@@ -141,6 +142,112 @@ class SyncAssessmentTest(unittest.TestCase):
             git(target.root, "switch", "-c", "unrelated")
             self.assertEqual(assessment.assess(codex="fake", target=target)["host_state"], "inconclusive")
         codex.assert_not_called()
+
+    def test_status_socket_clients(self) -> None:
+        binary = self.root / "sync-server"
+        subprocess.run(["rustc", "--edition=2021", "scripts/serve_sync_status.rs", "-o", binary],
+                       cwd=ROOT, check=True, timeout=60)
+        for adapter, command in (
+            ("python", [sys.executable, "-B", "scripts/serve_sync_status.py"]),
+            ("rust", [binary]),
+        ):
+            with self.subTest(adapter=adapter):
+                self.exercise_socket(adapter, command)
+
+    def exercise_socket(self, adapter, command) -> None:
+        target = self.target(adapter, "upstream", "release/next")
+        head = git(target.root, "rev-parse", "HEAD")
+        path = self.root / f"{adapter}.sock"
+        remote = Path(target.remote_url)
+        offline = remote.with_suffix(".offline")
+        remote.rename(offline)
+        server = subprocess.Popen([
+            *command, "--socket", path, "--interval", "0.2", "--timeout", "3",
+            "--root", target.root, "--remote", target.remote, "--branch", target.branch,
+        ], cwd=ROOT)
+
+        def observe(expected):
+            deadline = time.monotonic() + 8
+            latest = None
+            while time.monotonic() < deadline:
+                self.assertIsNone(server.poll(), "adapter exited before serving client")
+                time.sleep(0.05)
+                with socket.socket(socket.AF_UNIX) as client:
+                    client.settimeout(2)
+                    try:
+                        client.connect(str(path))
+                    except (FileNotFoundError, ConnectionRefusedError):
+                        continue
+                    with client.makefile("rb") as stream:
+                        frame = stream.readline()
+                        self.assertTrue(frame.endswith(b"\n"))
+                        latest = json.loads(frame)
+                        if adapter == "python":
+                            self.assertEqual(stream.read(1), b"")
+                        else:
+                            client.sendall(b"next\n")
+                            followup = json.loads(stream.readline())
+                            self.assertGreaterEqual(followup["sequence"], latest["sequence"])
+                            latest = followup
+                if latest["service_state"] == expected:
+                    return latest
+            self.fail(f"expected {expected}, last response {latest}")
+
+        try:
+            failed = observe("error")
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            self.assertTrue(failed["error"])
+            self.assertEqual(failed["sequence"], 0)
+            for field in ("result", "verified_at_unix_ms", "age_ms"):
+                self.assertIsNone(failed[field])
+            offline.rename(remote)
+            first = observe("ready")
+            self.assertGreater(first["sequence"], 0)
+            self.assertGreater(first["verified_at_unix_ms"], 0)
+            self.assertEqual(first["result"]["host_state"], "up-to-date")
+            self.assertEqual(first["result"]["target"], target.identity())
+            self.assertEqual(first["result"]["live_remote"], head)
+            remote.rename(offline)
+            stale = observe("stale")
+            self.assertTrue(stale["error"])
+            self.assertGreaterEqual(stale["age_ms"], 0)
+            self.assertEqual(stale["result"], first["result"])
+            self.assertGreaterEqual(stale["sequence"], first["sequence"])
+            if stale["sequence"] == first["sequence"]:
+                self.assertEqual(stale["verified_at_unix_ms"], first["verified_at_unix_ms"])
+                self.assertGreaterEqual(stale["age_ms"], first["age_ms"])
+            (target.root / "pending").write_text("fixture")
+            offline.rename(remote)
+            recovered = observe("ready")
+            self.assertIsNone(recovered["error"])
+            self.assertGreater(recovered["sequence"], stale["sequence"])
+            self.assertEqual(recovered["result"]["host_state"], "dirty")
+            self.assertEqual(git(target.root, "rev-parse", "HEAD"), head)
+            self.assertEqual(git(target.root, "status", "--porcelain"), "?? pending")
+            schema = json.loads(assessment.SCHEMA.read_text())
+            contract = json.loads(assessment.CONTRACT.read_text())
+            self.assertEqual(set(schema["properties"]["sync_state"]["enum"]), set(contract["states"]))
+            self.assertEqual(schema["properties"]["task_id"]["const"], contract["task_id"])
+            for view in (first, stale, recovered):
+                self.assertIsInstance(view["refreshing"], bool)
+                result = view["result"]
+                self.assertIs(result["repository_unchanged"], True)
+                self.assertEqual(result["status"], "verified win")
+                receipt = result["receipt"]
+                self.assertEqual(set(receipt), set(schema["required"]))
+                self.assertEqual(receipt["task_id"], contract["task_id"])
+                self.assertEqual(receipt["target"], target.identity())
+                self.assertEqual(receipt["local_commit"], head)
+                self.assertEqual(receipt["remote_commit"], head)
+                self.assertEqual(receipt["sync_state"], result["host_state"])
+        finally:
+            server.terminate()
+            try:
+                server.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                server.kill()
+                server.wait()
+                raise
 
     def test_memory_state_preserves_last_result_on_refresh_failure(self) -> None:
         target = self.target("one", "origin", "main")

@@ -154,7 +154,9 @@ can still mean dirty, ahead or diverged. Inspect `host_state`. No diagnostic
 authorizes a change, proves deployment, or replaces an independent release
 check. The evidence commands above do not read either socket.
 
-Both Unix socket servers remain experimental. Use a private socket path per
+### Supported socket behavior
+
+Harness maintains both experimental Linux adapters for local diagnostics. Use a private socket path per
 process. Python sends one newline-delimited JSON response and closes. Rust
 sends an initial response and accepts subsequent newline-terminated requests.
 Reconnect after EOF. Rust serves one connection at a time, with 4 KiB per
@@ -170,6 +172,12 @@ whole seconds (defaults 5 and 120). Python marks a timeout and discards late
 results, draining the single worker before retrying. Its Git calls retain their
 own timeouts, so shutdown or recovery may take longer than the refresh timeout.
 
+Each line has `service_state`, `sequence`, `verified_at_unix_ms`, `age_ms`,
+`refreshing`, `result` and `error`. The [assessment contract](../../contracts/sync-assessment.json)
+and [receipt schema](../../schemas/sync-receipt.schema.json) describe the
+classification and its nested `result.receipt`. A receipt's `sync_state`
+describes the checkout when observed. It does not indicate freshness.
+
 Only `ready` represents a fresh observation. Before first success, expect
 `verifying` or `error` with no result or age. A failed refresh or monotonic
 age reaching interval plus timeout makes a previous observation `stale`.
@@ -177,8 +185,40 @@ Its result, sequence and wall-clock verification timestamp remain historical.
 Only a new success clears the error and advances the sequence. Restart resets
 the in-memory history. Consumers must check state before using the result.
 
-Retain both protocols pending explicit retirement approval. Check service
-definitions, scheduled jobs and external clients for each socket, migrate
-known callers, verify their success and failure handling and preserve a
-rollback path before removal. Absence of a local listener alone cannot
-establish disuse. Keep the direct comparison independently available.
+For example, a remote outage after a successful check can leave
+`result.host_state` equal to `up-to-date` while `service_state` is `stale`.
+Treat EOF before a complete frame, invalid JSON and unavailable sockets as
+missing observations. Never carry a ready state across a reconnect without
+reading a new frame.
+
+Run the [socket client test](../../tests/test_sync_assessment.py) from the
+repository root with the dependencies above, Git and Rust 1.75+.
+
+~~~sh
+python3 -B tests/test_sync_assessment.py SyncAssessmentTest.test_status_socket_clients
+~~~
+
+### Retention decision
+
+Retain both protocols. The [December 16 release](https://github.com/yevhenx33/harness/releases/tag/harness-2026.12.16)
+advertised both. Review of that release found verification and documentation
+references, but no deployed client in the repository. No matching listener
+or dedicated sync unit was identified on the reviewed host. Public code and
+issue searches for the script names, default socket names and assessment ID
+identified no confirmed caller. The code index missed known repository
+references. Custom socket paths, private clients and intermittent jobs remain
+unaccounted for.
+
+Before retiring either adapter, the release owner should record the following
+evidence for that protocol in the release review.
+
+1. Inventory service definitions, scheduled jobs and client owners across
+   supported installations, including custom paths. Resolve unknown usage
+   through owner confirmation or explicitly accept the remaining risk.
+2. Migrate each caller and verify framing, target selection, unavailable and
+   stale results, recovery and reconnect behavior. A direct check alone
+   cannot replace a persistent Rust connection.
+3. Identify the last compatible release and verify how to restore the
+   adapter and reconnect clients. Obtain explicit removal approval and
+   communicate the migration before removal. Preserve the direct read-only
+   check independently.
