@@ -26,6 +26,7 @@ scrutiny
 effective-writing
 attention-weighted-narrative
 audience-expertise
+coordinator
 ns
 rotate
 montecarlo

@@ -1,5 +1,12 @@
 # Skill provenance
 
+## Project coordination
+
+Harness introduced [coordinator](../skills/coordinator/SKILL.md) and extended
+[rotate](../skills/rotate/SKILL.md) in the [v028](../agents/versions/v028.md)
+policy change. Both workflows were drafted with AI assistance and approved
+by the maintainer. This change is separate from the historical attestation below.
+
 ## Maintainer attestation
 
 On 2026-12-16 the Harness maintainer confirmed for the public record the
