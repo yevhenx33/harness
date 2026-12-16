@@ -153,6 +153,7 @@ fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
 }
 
 struct Discovery {
+    extra: BTreeMap<PathBuf, String>,
     profile: String,
     scope: String,
     home: Option<PathBuf>,
@@ -164,6 +165,7 @@ impl Default for Discovery {
             profile: skill_profiles::CORE.into(),
             scope: "user".into(),
             home: None,
+            extra: BTreeMap::new(),
         }
     }
 }
@@ -208,16 +210,41 @@ fn selection_args(args: &[std::ffi::OsString]) -> Result<(String, Discovery)> {
             profile,
             scope,
             home: None,
+            extra: BTreeMap::new(),
         },
     ))
 }
 
+struct Changes {
+    active: Vec<String>,
+    removed: Vec<String>,
+}
+impl Changes {
+    fn names(self) -> Vec<String> {
+        self.active.into_iter().chain(self.removed).collect()
+    }
+}
+// A move within the target's effective selection still needs a fresh listing.
+fn include_moves(
+    previous: &BTreeMap<String, BTreeSet<String>>,
+    current: &BTreeMap<String, BTreeSet<String>>,
+    selected: &BTreeSet<String>,
+    changed: &mut BTreeSet<String>,
+) {
+    for (profile, names) in current {
+        for name in names.intersection(selected) {
+            if !previous.get(profile).is_some_and(|old| old.contains(name)) {
+                changed.insert(name.clone());
+            }
+        }
+    }
+}
 fn released(
     root: &Path,
     commit: &str,
     tracking_ref: &str,
     selected_profile: &str,
-) -> Result<Vec<String>> {
+) -> Result<Changes> {
     if commit.len() != 40 || !commit.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("provide the exact 40-character merged commit".into());
     }
@@ -247,8 +274,12 @@ fn released(
         root,
         &["show", &format!("{commit}:{}", skill_profiles::PATH)],
     )?)?;
-    let (new, mut selected) =
-        skill_profiles::transition(&old_profiles, &new_profiles, selected_profile)?;
+    let skill_profiles::Changes {
+        selected: new,
+        added: mut selected,
+        retired,
+    } = skill_profiles::changes(&old_profiles, &new_profiles, selected_profile)?;
+    include_moves(&old_profiles, &new_profiles, &new, &mut selected);
     let mut unprofiled = BTreeSet::new();
     let diff = git(
         root,
@@ -285,7 +316,10 @@ fn released(
         }
         eprintln!("existing source-only or retired skill not in activation profile: {name}");
     }
-    Ok(selected.into_iter().collect())
+    Ok(Changes {
+        active: selected.into_iter().collect(),
+        removed: retired.into_iter().collect(),
+    })
 }
 
 fn committed_package(
@@ -338,15 +372,69 @@ fn committed_package(
 }
 
 fn package_matches_commit(root: &Path, commit: &str, installed: &Path, name: &str) -> Result<()> {
-    let target = release::package(&installed.join(name))
-        .map_err(|e| format!("installed skill unavailable or invalid ({name}): {e}"))?;
+    let target =
+        release::package(&installed.join(name)).map_err(|e| InventoryFailure::new(name, e))?;
     if committed_package(root, commit, name)? != target {
-        return Err(format!("installed skill differs from merged commit: {name}").into());
+        return Err(
+            InventoryFailure::new(name, "installed skill differs from merged commit").into(),
+        );
     }
     Ok(())
 }
 
+#[derive(Debug)]
+struct InventoryFailure {
+    name: String,
+    reason: String,
+}
+impl InventoryFailure {
+    fn new(name: &str, reason: impl ToString) -> Self {
+        Self {
+            name: name.to_string(),
+            reason: reason.to_string(),
+        }
+    }
+}
+impl std::fmt::Display for InventoryFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.name, self.reason)
+    }
+}
+impl std::error::Error for InventoryFailure {}
+type Bindings = BTreeMap<String, (PathBuf, String)>;
+fn bind(installed: &Path, options: &Discovery, changes: &Changes) -> Result<Bindings> {
+    let mut bindings = Bindings::new();
+    let roots: Vec<_> = std::iter::once(installed)
+        .chain(options.extra.keys().map(PathBuf::as_path))
+        .collect();
+    for root in &roots {
+        if fs::canonicalize(root)? != *root || !root.is_dir() {
+            return Err("installation root changed".into());
+        }
+        for name in &changes.removed {
+            match fs::symlink_metadata(root.join(name)) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                Err(e) => return Err(e.into()),
+                Ok(_) => {
+                    return Err(
+                        InventoryFailure::new(name, "retired package still installed").into(),
+                    )
+                }
+            }
+        }
+    }
+    for name in &changes.active {
+        let package =
+            release::resolve_installed(&roots, name).map_err(|e| InventoryFailure::new(name, e))?;
+        let root = package.parent().ok_or("installation root missing")?;
+        let scope = options.extra.get(root).unwrap_or(&options.scope);
+        bindings.insert(name.clone(), (root.to_owned(), scope.clone()));
+    }
+    Ok(bindings)
+}
+
 struct Server {
+    stderr: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     child: Child,
     lines: mpsc::Receiver<std::result::Result<Value, String>>,
     timeout: Duration,
@@ -355,7 +443,25 @@ struct Server {
 impl Server {
     fn start(binary: &Path, cwd: &Path, home: Option<&Path>, timeout: Duration) -> Result<Self> {
         let mut command = Command::new(binary);
-        scrub_git_environment(&mut command);
+        // Keep status credentials and arbitrary parent variables out of the consumer.
+        command.env_clear();
+        for key in [
+            "PATH",
+            "HOME",
+            "USER",
+            "LANG",
+            "LC_ALL",
+            "TMPDIR",
+            "CODEX_HOME",
+            "XDG_CONFIG_HOME",
+            "XDG_DATA_HOME",
+            "XDG_CACHE_HOME",
+            "XDG_RUNTIME_DIR",
+        ] {
+            if let Some(value) = env::var_os(key) {
+                command.env(key, value);
+            }
+        }
         if let Some(home) = home {
             command.env("CODEX_HOME", home);
         }
@@ -364,11 +470,26 @@ impl Server {
             .args(["app-server", "--listen", "stdio://"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null());
+            .stderr(Stdio::piped());
         isolate(&mut command);
         let mut child = command.spawn()?;
         let stdout = child.stdout.take().ok_or("missing server stdout")?;
-        let (tx, lines) = mpsc::channel();
+        let mut pipe = child.stderr.take().ok_or("missing server stderr")?;
+        // Never expose arbitrary child text. Drain continuously, retain only a saturated count.
+        let stderr = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = stderr.clone();
+        std::thread::spawn(move || {
+            let mut buf = [0; 4096];
+            let mut total = 0;
+            while let Ok(n) = pipe.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                total = (total + n).min(4096);
+                count.store(total, std::sync::atomic::Ordering::Relaxed);
+            }
+        });
+        let (tx, lines) = mpsc::sync_channel(8);
         std::thread::spawn(move || {
             let mut reader = BufReader::new(stdout.take(MAX_RESPONSE + 1));
             let mut total = 0;
@@ -398,6 +519,7 @@ impl Server {
         });
         Ok(Self {
             child,
+            stderr,
             lines,
             timeout,
         })
@@ -405,9 +527,15 @@ impl Server {
 
     fn send(&mut self, value: Value) -> Result<()> {
         let stdin = self.child.stdin.as_mut().ok_or("missing server stdin")?;
-        serde_json::to_writer(&mut *stdin, &value)?;
-        stdin.write_all(b"\n")?;
-        stdin.flush()?;
+        let mut message = serde_json::to_vec(&value)?;
+        message.push(b'\n');
+        stdin
+            .write_all(&message)
+            .and_then(|_| stdin.flush())
+            .map_err(|e| match e.kind() {
+                std::io::ErrorKind::BrokenPipe => "app-server disconnected during request",
+                _ => "app-server request write failed",
+            })?;
         Ok(())
     }
 
@@ -417,10 +545,10 @@ impl Server {
             let remaining = deadline
                 .checked_duration_since(std::time::Instant::now())
                 .ok_or("app-server response timeout")?;
-            let value = self
-                .lines
-                .recv_timeout(remaining)
-                .map_err(|_| "app-server response unavailable or timed out")??;
+            let value = self.lines.recv_timeout(remaining).map_err(|e| match e {
+                mpsc::RecvTimeoutError::Timeout => "app-server response timeout",
+                mpsc::RecvTimeoutError::Disconnected => "app-server disconnected before response",
+            })??;
             if value.get("id").and_then(Value::as_u64) != Some(id) {
                 continue;
             }
@@ -444,9 +572,8 @@ impl Drop for Server {
 fn validate_listing(
     listing: &Value,
     cwd: &Path,
-    installed: &Path,
-    names: &[String],
-    scope: &str,
+    bindings: &Bindings,
+    removed: &[String],
 ) -> Result<()> {
     let rows = listing
         .get("data")
@@ -473,7 +600,19 @@ fn validate_listing(
         .get("skills")
         .and_then(Value::as_array)
         .ok_or("missing skill listing")?;
-    for name in names {
+    for name in removed {
+        for skill in skills {
+            if skill
+                .get("name")
+                .and_then(Value::as_str)
+                .ok_or("missing listed name")?
+                == name
+            {
+                return Err(format!("retired skill still listed: {name}").into());
+            }
+        }
+    }
+    for (name, (installed, scope)) in bindings {
         let entries: Vec<_> = skills
             .iter()
             .filter(|s| s.get("name").and_then(Value::as_str) == Some(name))
@@ -509,42 +648,76 @@ fn check(
     tracking_ref: &str,
     options: &Discovery,
 ) -> Result<Vec<String>> {
-    let names = released(root, commit, tracking_ref, &options.profile)?;
-    if names.is_empty() {
-        return Ok(names);
+    let changes = released(root, commit, tracking_ref, &options.profile)?;
+    if changes.active.is_empty() && changes.removed.is_empty() {
+        return Ok(vec![]);
     }
     let cwd = fs::canonicalize(cwd)?;
     let installed = fs::canonicalize(installed)?;
-    for name in &names {
-        package_matches_commit(root, commit, &installed, name)?;
+    let bindings = bind(&installed, options, &changes)?;
+    for name in &changes.active {
+        package_matches_commit(root, commit, &bindings[name].0, name)?;
     }
-    discover(&cwd, &installed, &names, binary, timeout, options)?;
-    for name in &names {
-        package_matches_commit(root, commit, &installed, name)?;
+    discover(&cwd, &bindings, &changes.removed, binary, timeout, options)?;
+    if bind(&installed, options, &changes)? != bindings {
+        return Err("installation changed during discovery".into());
     }
-    Ok(names)
+    for name in &changes.active {
+        package_matches_commit(root, commit, &bindings[name].0, name)?;
+    }
+    Ok(changes.names())
 }
 
 fn discover(
     cwd: &Path,
-    installed: &Path,
-    names: &[String],
+    bindings: &Bindings,
+    removed: &[String],
     binary: &Path,
     timeout: Duration,
     options: &Discovery,
 ) -> Result<()> {
-    let mut server = Server::start(binary, cwd, options.home.as_deref(), timeout)?;
-    server.send(json!({"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "harness-skill-check", "version": "1"}}}))?;
-    server.response(1)?;
-    server.send(json!({"method": "initialized", "params": {}}))?;
-    server.send(
-        json!({"id": 2, "method": "skills/list", "params": {"cwds": [cwd], "forceReload": true}}),
-    )?;
-    validate_listing(&server.response(2)?, cwd, installed, names, &options.scope)
+    let mut server = Server::start(binary, cwd, options.home.as_deref(), timeout)
+        .map_err(|e| format!("app-server spawn: {e}"))?;
+    let mut stage = "initialize";
+    let result = (|| -> Result<()> {
+        server.send(json!({"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "harness-skill-check", "version": "1"}}}))?;
+        server.response(1)?;
+        stage = "skills/list";
+        server.send(json!({"method": "initialized", "params": {}}))?;
+        server.send(json!({
+            "id": 2, "method": "skills/list", "params": {"cwds": [cwd], "forceReload": true}
+        }))?;
+        let listing = server.response(2)?;
+        stage = "listing validation";
+        validate_listing(&listing, cwd, bindings, removed)
+    })();
+    result.map_err(|e| {
+        format!(
+            "{stage}: {e} (stderr bytes capped at 4096: {})",
+            server.stderr.load(std::sync::atomic::Ordering::Relaxed)
+        )
+        .into()
+    })
 }
 
 fn main() {
     let args: Vec<_> = env::args_os().collect();
+    #[cfg(unix)]
+    if args.len() == 4 && args[1] == "configured-check" {
+        match monitor::configured_check(
+            Path::new(&args[2]),
+            &args[3].to_string_lossy(),
+            Path::new("codex"),
+            Path::new("gh"),
+        ) {
+            Ok(names) => println!("verified changes: {names:?}"),
+            Err(e) => {
+                eprintln!("local discovery unverified: {e}");
+                std::process::exit(1)
+            }
+        }
+        return;
+    }
     #[cfg(unix)]
     if args.len() == 3 && args[1] == "monitor" {
         if let Err(e) = monitor::tick(Path::new(&args[2]), Path::new("codex"), Path::new("gh")) {
@@ -568,6 +741,7 @@ fn main() {
             api.next(&commit, &head)?;
             api.check(
                 &commit,
+                &head,
                 Path::new(&args[4]),
                 Path::new(&args[5]),
                 Path::new("codex"),
@@ -716,6 +890,8 @@ mod tests {
             "timeout" => "#!/bin/sh\nread x\nexec sleep 5\n".to_owned(),
             _ => format!("#!/bin/sh\nread x\nprintf '%s\\n' '{{\"id\":1,\"result\":{{}}}}'\nread x\nread x\nprintf '%s\\n' '{}'\n", response),
         };
+        let guard="#!/bin/sh\n[ -z \"${GH_TOKEN+x}${GITHUB_TOKEN+x}${STATUS_CREDENTIAL+x}\" ] || exit 99\n";
+        let script = script.replacen("#!/bin/sh\n", guard, 1);
         fs::write(&f.binary, script).unwrap();
         fs::set_permissions(&f.binary, fs::Permissions::from_mode(0o700)).unwrap();
     }
@@ -732,6 +908,88 @@ mod tests {
         )
     }
 
+    #[test]
+    fn diagnostic_stages_and_sanitized_stderr() {
+        let f = fixture();
+        fake(&f, "timeout");
+        assert!(execute(&f)
+            .unwrap_err()
+            .to_string()
+            .contains("initialize: app-server response timeout"));
+        for (prefix, stage) in [
+            ("", "initialize"),
+            (
+                "echo '{\"id\":1,\"result\":{}}'\nread x\nread x",
+                "skills/list",
+            ),
+        ] {
+            fs::write(
+                &f.binary,
+                format!("#!/bin/sh\nread x\n{prefix}\nprintf 'private-data' >&2\nexit 9\n"),
+            )
+            .unwrap();
+            let error = execute(&f).unwrap_err().to_string();
+            assert!(
+                error.contains(stage)
+                    && error.contains("disconnected")
+                    && !error.contains("private-data")
+                    && !error.contains("timeout"),
+                "{error}"
+            );
+        }
+    }
+    #[test]
+    fn profile_only_retirement_requires_absence() {
+        let f = fixture();
+        fs::write(f.root.join(skill_profiles::PATH), "old\n").unwrap();
+        run_git(&f.root, &["add", skill_profiles::PATH]);
+        run_git(&f.root, &["commit", "-qm", "retire"]);
+        let commit = run_git(&f.root, &["rev-parse", "HEAD"]);
+        run_git(
+            &f.root,
+            &["update-ref", "refs/remotes/origin/main", &commit],
+        );
+        let run = || {
+            check(
+                &f.root,
+                &commit,
+                &f.root,
+                &f.installed,
+                &f.binary,
+                TIMEOUT,
+                "refs/remotes/origin/main",
+                &Discovery::default(),
+            )
+        };
+        fake(&f, "ok");
+        assert!(run().unwrap_err().to_string().contains("still installed"));
+        fs::rename(f.installed.join("new"), f.root.join("retired")).unwrap();
+        assert!(run().unwrap_err().to_string().contains("still listed"));
+        fake(&f, "missing");
+        assert_eq!(run().unwrap(), ["new"]);
+    }
+    #[test]
+    fn move_inside_effective_profile_requires_a_fresh_check() {
+        let f = fixture();
+        fs::write(f.root.join(skill_profiles::PATH), "old\n[project]\nnew\n").unwrap();
+        run_git(&f.root, &["add", skill_profiles::PATH]);
+        run_git(&f.root, &["commit", "-qm", "move"]);
+        let commit = run_git(&f.root, &["rev-parse", "HEAD"]);
+        let tracking = "refs/remotes/origin/main";
+        run_git(&f.root, &["update-ref", tracking, &commit]);
+        assert_eq!(
+            released(&f.root, &commit, tracking, "project")
+                .unwrap()
+                .active,
+            ["new"]
+        );
+        assert_eq!(
+            released(&f.root, &commit, tracking, "core")
+                .unwrap()
+                .removed,
+            ["new"]
+        );
+    }
     #[test]
     fn release_detects_package_and_validates_fresh_listing() {
         let f = fixture();
@@ -844,9 +1102,12 @@ mod tests {
         run_git(&f.root, &["update-ref", tracking, &commit]);
         assert!(released(&f.root, &commit, tracking, "core")
             .unwrap()
+            .names()
             .is_empty());
         assert_eq!(
-            released(&f.root, &commit, tracking, "project").unwrap(),
+            released(&f.root, &commit, tracking, "project")
+                .unwrap()
+                .names(),
             ["bound"]
         );
         assert!(released(&f.root, &commit, "refs/remotes/origin/main", "project").is_err());

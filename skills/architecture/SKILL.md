@@ -7,8 +7,9 @@ metadata:
 
 # Architecture
 
-Apply the root outcome-first design pass before a new feature. Map the concrete
-contract, existing owners, execution path, and governing resource constraints
+Choose system structure. Use `contract` for interface semantics alone.
+Apply the root outcome-first pass before new features. Map the contract,
+existing owners, execution path, and resource limits
 before selecting mechanisms. Separate required outcomes from implementation
 assumptions and preserve user-selected architecture.
 

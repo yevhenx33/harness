@@ -84,7 +84,10 @@ fn field<'a>(v: &'a Value, key: &str) -> Result<&'a str> {
 impl Config {
     fn load(path: &Path) -> Result<Self> {
         let v = bounded_json(path)?;
-        if v.get("version").and_then(Value::as_u64) != Some(VERSION) {
+        let version = v.get("version").and_then(Value::as_u64);
+        if !matches!(version, Some(2 | 3))
+            || (version == Some(2) && v.get("additional_roots").is_some())
+        {
             return Err("unsupported monitor configuration".into());
         }
         let repo = field(&v, "repo")?.to_owned();
@@ -136,12 +139,40 @@ impl Config {
         {
             return Err("monitor requires a valid machine identity".into());
         }
-        let identity = json!({
+        let mut extra = BTreeMap::new();
+        if version == Some(3) {
+            let rows = v
+                .get("additional_roots")
+                .and_then(Value::as_array)
+                .ok_or("missing additional_roots")?;
+            if rows.len() > 1 {
+                return Err("too many installation roots".into());
+            }
+            for row in rows {
+                let p = PathBuf::from(field(row, "installed")?);
+                let scope = field(row, "scope")?;
+                if !p.is_absolute() || !valid_scope(scope) {
+                    return Err("invalid installation root or scope".into());
+                }
+                let p = fs::canonicalize(p)?;
+                if !p.is_dir()
+                    || p.to_str().is_none()
+                    || p == installed
+                    || extra.insert(p, scope.to_string()).is_some()
+                {
+                    return Err("invalid or duplicate installation root".into());
+                }
+            }
+        }
+        let mut identity = json!({
             "version": VERSION, "host": "github.com", "machine": machine_id,
             "uid": uid, "target": target, "repo": repo, "branch": branch, "actor": actor,
             "cwd": cwd, "installed": installed, "codex_home": home, "profile": profile,
             "scope": scope, "baseline": baseline,
         });
+        if !extra.is_empty() {
+            identity["additional_roots"] = json!(extra);
+        }
         let digest = Sha256::digest(serde_json::to_vec(&identity)?);
         Ok(Self {
             repo,
@@ -152,6 +183,7 @@ impl Config {
             cwd,
             installed,
             discovery: Discovery {
+                extra,
                 profile,
                 scope,
                 home: Some(home),
@@ -163,8 +195,10 @@ impl Config {
 
 #[derive(Debug)]
 struct State {
+    held: BTreeMap<String, (String, String)>,
     last: String,
     pending: Vec<String>,
+    retries: BTreeMap<String, (u64, u64, String)>,
 }
 fn load_state(c: &Config) -> Result<State> {
     let path = c.state_dir.join("state.json");
@@ -173,6 +207,8 @@ fn load_state(c: &Config) -> Result<State> {
             return Ok(State {
                 last: c.baseline.clone(),
                 pending: vec![],
+                held: BTreeMap::new(),
+                retries: BTreeMap::new(),
             });
         }
         Err(e) => return Err(e.into()),
@@ -201,7 +237,35 @@ fn load_state(c: &Config) -> Result<State> {
     {
         return Err("invalid monitor state".into());
     }
-    Ok(State { last, pending })
+    let retries: BTreeMap<String, (u64, u64, String)> = match v.get("retries") {
+        Some(value) => serde_json::from_value(value.clone())?,
+        None => BTreeMap::new(),
+    };
+    for (id, (delay, _, key)) in &retries {
+        if !pending.contains(id) || !(300..=21600).contains(delay) || !sha(key) {
+            return Err("invalid retry state".into());
+        }
+    }
+    let held: BTreeMap<String, (String, String)> = match v.get("held") {
+        Some(value) => serde_json::from_value(value.clone())?,
+        None => BTreeMap::new(),
+    };
+    for (id, (name, key)) in &held {
+        if !pending.contains(id)
+            || retries.contains_key(id)
+            || !skill_profiles::valid_name(name)
+            || key.len() != 64
+            || !key.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return Err("invalid inventory hold".into());
+        }
+    }
+    Ok(State {
+        held,
+        last,
+        pending,
+        retries,
+    })
 }
 fn save_state(c: &Config, state: &State) -> Result<()> {
     let dir = &c.state_dir;
@@ -221,7 +285,7 @@ fn save_state(c: &Config, state: &State) -> Result<()> {
         .open(&tmp)?;
     serde_json::to_writer(
         &mut f,
-        &json!({"version":VERSION,"context":c.context,"last":state.last,"pending":state.pending}),
+        &json!({"version":VERSION,"context":c.context,"last":state.last,"pending":state.pending,"retries":state.retries,"held":state.held}),
     )?;
     f.write_all(b"\n")?;
     f.sync_all()?;
@@ -241,7 +305,7 @@ fn gh(root: &Path, binary: &Path, args: &[&str]) -> Result<Value> {
 trait StatusApi {
     fn head(&self, c: &Config) -> Result<String>;
     fn next(&self, c: &Config, last: &str, head: &str) -> Result<Vec<String>>;
-    fn check(&self, c: &Config, commit: &str, codex: &Path) -> Result<Vec<String>>;
+    fn check(&self, c: &Config, commit: &str, head: &str, codex: &Path) -> Result<Vec<String>>;
     fn verify_actor(&self, c: &Config) -> Result<()>;
     fn current(&self, c: &Config, commit: &str) -> Result<Option<(String, String)>>;
     fn post(&self, c: &Config, commit: &str, state: &str, description: &str) -> Result<()>;
@@ -254,9 +318,10 @@ impl StatusApi for GitHub<'_> {
     fn next(&self, c: &Config, last: &str, head: &str) -> Result<Vec<String>> {
         remote::Client::new(self.0, &c.repo, &c.state_dir).next(last, head)
     }
-    fn check(&self, c: &Config, commit: &str, codex: &Path) -> Result<Vec<String>> {
+    fn check(&self, c: &Config, commit: &str, head: &str, codex: &Path) -> Result<Vec<String>> {
         remote::Client::new(self.0, &c.repo, &c.state_dir).check(
             commit,
+            head,
             &c.cwd,
             &c.installed,
             codex,
@@ -346,27 +411,59 @@ fn publish(
     }
     Ok(())
 }
+enum Retry {
+    None,
+    Transient,
+    Inventory(String, String),
+}
 fn evaluate(
     c: &Config,
     api: &impl StatusApi,
     codex: &Path,
     commit: &str,
-) -> (bool, bool, &'static str) {
-    match api.check(c, commit, codex) {
-        Ok(names) if names.is_empty() => (true, false, "No profiled skill changed"),
+    head: &str,
+) -> (bool, Retry, &'static str) {
+    match api.check(c, commit, head, codex) {
+        Ok(names) if names.is_empty() => (true, Retry::None, "No profiled skill changed"),
         Ok(names) => {
             eprintln!("{commit}: verified {}", names.join(", "));
-            (true, false, "Local skill discovery verified")
+            (true, Retry::None, "Local skill discovery verified")
         }
         Err(e) => {
             eprintln!("{commit}: local discovery unverified: {e}");
-            if e.downcast_ref::<Unprofiled>().is_some() {
-                (false, false, "New skill missing from activation profile")
+            if e.is::<remote::Superseded>() {
+                (
+                    false,
+                    Retry::None,
+                    "Historical skill selection superseded; discovery unverified",
+                )
+            } else if e.downcast_ref::<Unprofiled>().is_some() {
+                (
+                    false,
+                    Retry::None,
+                    "New skill missing from activation profile",
+                )
             } else {
-                (false, true, "Local discovery unverified; see host journal")
+                let retry = e
+                    .downcast_ref::<InventoryFailure>()
+                    .and_then(|failure| {
+                        inventory_key(c, head, &failure.name)
+                            .ok()
+                            .map(|key| Retry::Inventory(failure.name.clone(), key))
+                    })
+                    .unwrap_or(Retry::Transient);
+                (false, retry, "Local discovery unverified; see host journal")
             }
         }
     }
+}
+
+pub fn configured_check(path: &Path, commit: &str, codex: &Path, gh: &Path) -> Result<Vec<String>> {
+    let c = Config::load(path)?;
+    let api = remote::Client::new(gh, &c.repo, &c.state_dir);
+    let head = api.head(&c.branch)?;
+    api.next(commit, &head)?;
+    api.check(commit, &head, &c.cwd, &c.installed, codex, &c.discovery)
 }
 
 pub fn tick(config_path: &Path, codex: &Path, gh_bin: &Path) -> Result<()> {
@@ -558,7 +655,8 @@ mod tests {
             }
             Ok(commits)
         }
-        fn check(&self, c: &Config, commit: &str, codex: &Path) -> Result<Vec<String>> {
+        fn check(&self, c: &Config, commit: &str, head: &str, codex: &Path) -> Result<Vec<String>> {
+            let _ = head;
             check(
                 &self.cache,
                 commit,
@@ -670,6 +768,90 @@ mod tests {
         assert_eq!(api.posts.get(), 3);
     }
 
+    #[test]
+    fn hold_survives_restart_until_nested_correction() {
+        let f = fixture();
+        let api = FakeApi::new(&f);
+        let id = add_skill(&f);
+        install(&f);
+        let path = f.c.installed.join("new/SKILL.md");
+        let original = fs::read(&path).unwrap();
+        fs::write(&path, vec![b'x'; original.len()]).unwrap();
+        poll(&f.c, &f.codex, &api).unwrap();
+        let state = load_state(&f.c).unwrap();
+        assert!(state.held.contains_key(&id));
+        assert_eq!(state.due(&f.c, u64::MAX, &id), None);
+        api.bad_actor.set(true);
+        fs::create_dir(f.c.installed.join("unrelated")).unwrap();
+        poll(&f.c, &f.codex, &api).unwrap();
+        let extra = f.c.installed.join("new/addition");
+        fs::write(&extra, "added").unwrap();
+        assert_eq!(state.due(&f.c, 0, &id), Some(0));
+        api.bad_actor.set(false);
+        poll(&f.c, &f.codex, &api).unwrap();
+        let state = load_state(&f.c).unwrap();
+        fs::remove_file(extra).unwrap();
+        assert_eq!(state.due(&f.c, 0, &id), Some(0));
+        poll(&f.c, &f.codex, &api).unwrap();
+        fs::write(path, original).unwrap();
+        poll(&f.c, &f.codex, &api).unwrap();
+        assert!(load_state(&f.c).unwrap().pending.is_empty());
+        assert_eq!(api.current(&f.c, &id).unwrap().unwrap().0, "success");
+    }
+    #[test]
+    fn transient_backoff_and_legacy_pending() {
+        let f = fixture();
+        let id = "b".repeat(40);
+        let path = f.c.state_dir.join("state.json");
+        fs::write(
+            &path,
+            json!({"version":2,"last":id,"context":f.c.context,"pending":[id]}).to_string(),
+        )
+        .unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+        let mut state = load_state(&f.c).unwrap();
+        assert_eq!(state.due(&f.c, 1, &id), Some(0));
+        for (now, delay) in [(1, 300), (301, 600), (901, 1200)] {
+            state.pending.clear();
+            state.record(&id, Retry::Transient, now, &id);
+            save_state(&f.c, &state).unwrap();
+            state = load_state(&f.c).unwrap();
+            assert_eq!(state.due(&f.c, now + delay - 1, &id), None);
+            assert_eq!(state.due(&f.c, now + delay, &id), Some(0));
+            assert_eq!(state.due(&f.c, now, &"c".repeat(40)), Some(0));
+        }
+    }
+    #[test]
+    fn trusted_roots_are_unique_and_scope_bound() {
+        let f = fixture();
+        let path = f.root.join("config.json");
+        let mut v = bounded_json(&path).unwrap();
+        v["version"] = json!(3);
+        v["additional_roots"] = json!([]);
+        assert_eq!(load_config(&path, &v).context, f.c.context);
+        save_state(&f.c, &load_state(&f.c).unwrap()).unwrap();
+        let second = f.root.join("second");
+        fs::create_dir_all(second.join("new")).unwrap();
+        fs::write(second.join("new/SKILL.md"), "new").unwrap();
+        v["additional_roots"] = json!([{"installed":second,"scope":"repo"}]);
+        let c = load_config(&path, &v);
+        assert_ne!(c.context, f.c.context);
+        assert!(load_state(&c).is_err());
+        let delta = Changes {
+            active: vec!["new".into()],
+            removed: vec![],
+        };
+        let bindings = bind(&c.installed, &c.discovery, &delta).unwrap();
+        let mut row = json!({"data":[{"cwd":c.cwd,"errors":[],"skills":[{"name":"new","path":second.join("new/SKILL.md"),"scope":"user","enabled":true}]}]});
+        assert!(validate_listing(&row, &c.cwd, &bindings, &[]).is_err());
+        row["data"][0]["skills"][0]["scope"] = json!("repo");
+        validate_listing(&row, &c.cwd, &bindings, &[]).unwrap();
+        fs::create_dir(c.installed.join("new")).unwrap();
+        assert!(bind(&c.installed, &c.discovery, &delta).is_err());
+        v["additional_roots"][0]["installed"] = json!(c.installed);
+        fs::write(&path, v.to_string()).unwrap();
+        assert!(Config::load(&path).is_err());
+    }
     #[test]
     fn missing_install_reports_failure_then_recovers_without_duplicate_posts() {
         let f = fixture();
@@ -848,6 +1030,98 @@ mod tests {
     }
 }
 
+// Only inspect the failed package. Never follow symlinks or read file contents here.
+// On an unavailable or oversized inventory, fall back to bounded timed retries.
+fn inventory_key(c: &Config, head: &str, name: &str) -> Result<String> {
+    use std::os::unix::ffi::OsStrExt;
+    let mut digest = Sha256::new();
+    digest.update(head);
+    for root in std::iter::once(&c.installed).chain(c.discovery.extra.keys()) {
+        let mut todo = vec![root.join(name)];
+        let mut count = 0;
+        while let Some(path) = todo.pop() {
+            digest.update(path.as_os_str().as_bytes());
+            digest.update([0]);
+            let m = match fs::symlink_metadata(&path) {
+                Ok(meta) => meta,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    digest.update([0]);
+                    continue;
+                }
+                Err(e) => return Err(e.into()),
+            };
+            digest.update([1]);
+            for n in [
+                m.dev(),
+                m.ino(),
+                m.len(),
+                m.mode() as u64,
+                m.mtime() as u64,
+                m.mtime_nsec() as u64,
+                m.ctime() as u64,
+                m.ctime_nsec() as u64,
+            ] {
+                digest.update(n.to_le_bytes())
+            }
+            if m.is_dir() {
+                let mut children = vec![];
+                for child in fs::read_dir(&path)? {
+                    count += 1;
+                    if count > 256 {
+                        return Err("inventory too large to watch".into());
+                    }
+                    children.push(child?.path());
+                }
+                children.sort();
+                todo.extend(children);
+            }
+        }
+    }
+    Ok(format!("{:x}", digest.finalize()))
+}
+impl State {
+    fn record(&mut self, commit: &str, retry: Retry, now: u64, key: &str) {
+        self.held.remove(commit);
+        match retry {
+            Retry::Transient => self.schedule(commit, now, key),
+            Retry::None => {
+                self.retries.remove(commit);
+            }
+            Retry::Inventory(name, fingerprint) => {
+                self.retries.remove(commit);
+                self.pending.push(commit.to_owned());
+                self.held.insert(commit.to_string(), (name, fingerprint));
+            }
+        }
+    }
+
+    fn schedule(&mut self, commit: &str, now: u64, key: &str) {
+        let delay = self
+            .retries
+            .get(commit)
+            .filter(|(_, _, old)| old == key)
+            .map_or(300, |(d, _, _)| (2 * d).min(21600));
+        self.retries.insert(
+            commit.to_string(),
+            (delay, now.saturating_add(delay), key.to_string()),
+        );
+        self.pending.push(commit.to_string());
+    }
+    fn due(&self, c: &Config, now: u64, key: &str) -> Option<usize> {
+        let mut watched = BTreeMap::new();
+        self.pending.iter().position(|id| {
+            if let Some((name, expected)) = self.held.get(id) {
+                let current = watched
+                    .entry(name)
+                    .or_insert_with(|| inventory_key(c, key, name).ok());
+                return current.as_ref() != Some(expected);
+            }
+            self.retries.get(id).map_or(true, |(delay, next, old)| {
+                old != key || now >= *next || now.saturating_add(*delay) < *next
+            })
+        })
+    }
+}
 fn poll(c: &Config, codex: &Path, api: &impl StatusApi) -> Result<()> {
     let mut state = load_state(c)?;
     let head = api.head(c)?;
@@ -861,40 +1135,41 @@ fn poll(c: &Config, codex: &Path, api: &impl StatusApi) -> Result<()> {
     if commits.is_empty() && head != state.last {
         return Err("release branch history gap".into());
     }
-    if !commits.is_empty() || !state.pending.is_empty() {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_secs();
+    let key = &head;
+    let due = state.due(c, now, key);
+    if !commits.is_empty() || due.is_some() {
         api.verify_actor(c)?;
     }
-    if !state.pending.is_empty() {
-        let commit = state.pending[0].clone();
-        let (ok, retry, description) = evaluate(&c, api, codex, &commit);
+    if let Some(index) = due {
+        let commit = state.pending[index].clone();
+        let (ok, retry, description) = evaluate(c, api, codex, &commit, &head);
         publish(
-            &c,
+            c,
             api,
             &commit,
             if ok { "success" } else { "failure" },
             description,
         )?;
-        state.pending.remove(0);
-        if retry {
-            state.pending.push(commit);
-        }
+        state.pending.remove(index);
+        state.record(&commit, retry, now, key);
         save_state(c, &state)?;
     }
     for commit in commits.iter().take(MAX_PER_RUN) {
         if state.pending.len() >= MAX_PENDING {
             return Err("pending discovery queue full; manual reconciliation required".into());
         }
-        let (ok, retry, description) = evaluate(&c, api, codex, commit);
+        let (ok, retry, description) = evaluate(c, api, codex, commit, &head);
         publish(
-            &c,
+            c,
             api,
             commit,
             if ok { "success" } else { "failure" },
             description,
         )?;
-        if retry {
-            state.pending.push(commit.to_owned());
-        }
+        state.record(commit, retry, now, key);
         state.last = commit.to_owned();
         save_state(c, &state)?;
     }

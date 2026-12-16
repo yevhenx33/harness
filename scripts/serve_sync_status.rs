@@ -3,11 +3,13 @@
 use std::env;
 use std::fs;
 use std::hint::black_box;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::fd::OwnedFd;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
+use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 use std::thread;
@@ -18,16 +20,20 @@ struct Snapshot {
     result: Option<String>,
     error: Option<String>,
     refreshed_at: SystemTime,
+    completed: Instant,
+    max_age: Duration,
     refreshing: bool,
     sequence: u64,
 }
 
 impl Snapshot {
-    fn new() -> Self {
+    fn new(max_age: Duration) -> Self {
         Self {
             result: None,
             error: None,
             refreshed_at: UNIX_EPOCH,
+            completed: Instant::now(),
+            max_age,
             refreshing: true,
             sequence: 0,
         }
@@ -40,12 +46,14 @@ impl Snapshot {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis();
-        let age_ms = SystemTime::now()
-            .duration_since(self.refreshed_at)
-            .unwrap_or_default()
-            .as_millis();
+        let age = self.completed.elapsed();
+        let age_ms = age.as_millis();
         let state = if ready {
-            "ready"
+            if self.error.is_some() || age >= self.max_age {
+                "stale"
+            } else {
+                "ready"
+            }
         } else if self.error.is_some() {
             "error"
         } else {
@@ -89,6 +97,54 @@ struct Assessment {
     remote: String,
     branch: String,
     verify_policy: bool,
+    timeout: Duration,
+}
+
+// GNU timeout kills the assessment process group, including Git helpers.
+// Cap the pipe before collecting output, even for an erroneous script.
+fn bounded(command: &mut Command, budget: Duration) -> Result<String, String> {
+    let run = || -> std::io::Result<String> {
+        let (mut reader, writer) = UnixStream::pair()?;
+        let mut child = Command::new("timeout")
+            .args(["-s", "KILL", &budget.as_secs_f64().to_string()])
+            .arg(command.get_program())
+            .args(command.get_args())
+            .env("PYTHONDONTWRITEBYTECODE", "1")
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .stdout(Stdio::from(OwnedFd::from(writer)))
+            .spawn()?;
+        let start = Instant::now();
+        let mut data = Vec::new();
+        let read = (|| -> std::io::Result<()> {
+            let mut chunk = [0; 4096];
+            loop {
+                let left = budget.saturating_sub(start.elapsed());
+                if left.is_zero() {
+                    return Err(std::io::ErrorKind::TimedOut.into());
+                }
+                reader.set_read_timeout(Some(left))?;
+                let count = reader.read(&mut chunk)?;
+                if count == 0 {
+                    return Ok(());
+                }
+                if data.len() + count > 65536 {
+                    return Err(std::io::ErrorKind::InvalidData.into());
+                }
+                data.extend_from_slice(&chunk[..count]);
+            }
+        })();
+        drop(reader);
+        let status = child.wait()?;
+        read?;
+        if !status.success() {
+            return Err(std::io::Error::other(format!(
+                "sync assessment failed ({status})"
+            )));
+        }
+        String::from_utf8(data).map_err(|_| std::io::ErrorKind::InvalidData.into())
+    };
+    run().map_err(|e| e.to_string())
 }
 
 impl Assessment {
@@ -98,19 +154,32 @@ impl Assessment {
             .arg(&self.script)
             .arg("--root")
             .arg(&self.root)
-            .args(["--remote", &self.remote, "--branch", &self.branch])
-            .env("PYTHONDONTWRITEBYTECODE", "1");
+            .args(["--remote", &self.remote, "--branch", &self.branch]);
         if self.verify_policy {
             command.arg("--verify-policy");
         }
-        let output = command.output().map_err(|error| error.to_string())?;
-        if output.status.success() {
-            String::from_utf8(output.stdout)
-                .map(|value| value.trim_end().to_owned())
-                .map_err(|error| error.to_string())
-        } else {
-            Err(format!("sync assessment failed ({})", output.status))
+        let start = Instant::now();
+        let output = bounded(&mut command, self.timeout)?;
+        self.validate(&output, start)
+    }
+
+    fn validate(&self, output: &str, start: Instant) -> Result<String, String> {
+        // A custom assessment script can exit successfully with invalid output.
+        // Parse exactly one JSON value before inserting it into a socket frame.
+        let mut validator = Command::new("jq");
+        validator.args(["-nce", "--argjson", "r", output, "--arg", "root"])
+            .arg(&self.root)
+            .args(["--arg", "remote", &self.remote, "--arg", "branch", &self.branch])
+            .arg(r#"$r | select(.status == "verified win" and .repository_unchanged == true
+                and .target == {root:$root,remote:$remote,branch:$branch}
+                and (.host_state | type == "string")
+                and (.host_state as $s |
+                    ["up-to-date","dirty","fast-forward-available","ahead","diverged"] | index($s)))"#);
+        let left = self.timeout.saturating_sub(start.elapsed());
+        if left.is_zero() {
+            return Err("sync assessment timed out".into());
         }
+        bounded(&mut validator, left).map(|s| s.trim_end().to_owned())
     }
 }
 
@@ -123,6 +192,7 @@ fn refresh(state: &RwLock<Snapshot>, assessment: &Assessment) {
             snapshot.result = Some(value);
             snapshot.error = None;
             snapshot.refreshed_at = SystemTime::now();
+            snapshot.completed = Instant::now();
             snapshot.sequence += 1;
         }
         Err(error) => snapshot.error = Some(error),
@@ -165,6 +235,12 @@ impl Drop for SocketGuard {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let socket = PathBuf::from(argument("--socket", "/tmp/harness-sync-status-rust.sock")?);
     let interval = argument("--interval", "5")?.parse::<f64>()?;
+    let timeout = argument("--timeout", "120")?.parse::<u64>()?;
+    if !(0.1..=86400.).contains(&interval) || !(1..=3600).contains(&timeout) {
+        return Err("use interval 0.1..86400s and timeout 1..3600s".into());
+    }
+    let interval = Duration::from_secs_f64(interval);
+    let timeout = Duration::from_secs(timeout);
     let max_requests = argument("--max-requests", "0")?.parse::<u64>()?;
     let benchmark_reads = argument("--benchmark-local", "0")?.parse::<u64>()?;
     let root = argument("--root", "")?;
@@ -172,6 +248,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("--root requires an exact checkout root".into());
     }
     let assessment = Assessment {
+        timeout,
         script: fs::canonicalize(argument(
             "--assessment-script",
             "scripts/run_sync_assessment.py",
@@ -184,7 +261,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if socket.exists() {
         return Err(format!("socket already exists: {}", socket.display()).into());
     }
-    let state = Arc::new(RwLock::new(Snapshot::new()));
+    let state = Arc::new(RwLock::new(Snapshot::new(interval + timeout)));
     refresh(&state, &assessment);
     if benchmark_reads > 0 {
         benchmark_local_reads(&state, benchmark_reads);
@@ -196,36 +273,74 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let stopping = Arc::new(AtomicBool::new(false));
     let refresh_state = Arc::clone(&state);
     let refresh_stop = Arc::clone(&stopping);
-    thread::spawn(move || {
+    let worker = thread::spawn(move || {
         while !refresh_stop.load(Ordering::Relaxed) {
-            thread::sleep(Duration::from_secs_f64(interval));
+            thread::park_timeout(interval);
             if !refresh_stop.load(Ordering::Relaxed) {
                 refresh(&refresh_state, &assessment);
             }
         }
     });
     let mut served = 0;
-    'connections: for connection in listener.incoming() {
-        let mut stream = connection?;
-        stream.write_all(state.read().unwrap().response().as_bytes())?;
-        served += 1;
+    for connection in listener.incoming() {
+        let stream = connection?;
+        let _ = serve_client(stream, &state, &mut served, max_requests);
         if max_requests > 0 && served >= max_requests {
             break;
         }
-        let mut reader = BufReader::new(stream.try_clone()?);
+    }
+    stopping.store(true, Ordering::Relaxed);
+    worker.thread().unpark();
+    worker.join().unwrap();
+    Ok(())
+}
+
+fn serve_client(
+    stream: UnixStream,
+    state: &RwLock<Snapshot>,
+    served: &mut u64,
+    limit: u64,
+) -> std::io::Result<()> {
+    let mut reader = BufReader::new(stream);
+    let start = Instant::now();
+    for _ in 0..256 {
+        let response = state.read().unwrap().response();
+        reader
+            .get_ref()
+            .set_write_timeout(Some(Duration::from_secs(1)))?;
+        reader.get_mut().write_all(response.as_bytes())?;
+        *served += 1;
+        if limit > 0 && *served >= limit {
+            break;
+        }
+        let deadline =
+            (Instant::now() + Duration::from_secs(1)).min(start + Duration::from_secs(10));
+        let mut remaining = 4096;
         loop {
-            let mut request = String::new();
-            if reader.read_line(&mut request)? == 0 {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Ok(());
+            }
+            reader.get_ref().set_read_timeout(Some(left))?;
+            let bytes = reader.fill_buf()?;
+            if bytes.is_empty() {
+                return Ok(());
+            }
+            let newline = bytes.iter().position(|&b| b == b'\n');
+            let n = newline.map_or(bytes.len(), |i| i + 1);
+            if n > remaining {
+                return Ok(());
+            }
+            reader.consume(n);
+            if newline.is_some() {
                 break;
             }
-            stream.write_all(state.read().unwrap().response().as_bytes())?;
-            served += 1;
-            if max_requests > 0 && served >= max_requests {
-                break 'connections;
+            remaining -= n;
+            if remaining == 0 {
+                return Ok(());
             }
         }
     }
-    stopping.store(true, Ordering::Relaxed);
     Ok(())
 }
 
@@ -246,11 +361,86 @@ mod tests {
             refreshed_at: SystemTime::now(),
             refreshing: false,
             sequence: 2,
+            ..Snapshot::new(Duration::from_secs(125))
         };
         let response = snapshot.response();
         assert!(response.contains("\"service_state\":\"ready\""));
         assert!(response.contains("\"sequence\":2"));
         assert!(response.contains("\"result\":{\"status\":\"verified win\"}"));
         assert_eq!(response.lines().count(), 1);
+    }
+
+    #[test]
+    fn failed_and_expired_snapshots_keep_history() {
+        let mut state = Snapshot::new(Duration::from_secs(60));
+        state.refreshing = false;
+        state.error = Some("offline".into());
+        assert!(state.response().contains(r#""service_state":"error""#));
+        assert!(state.response().contains(r#""age_ms":null"#));
+        state.result = Some("{}".into());
+        state.sequence = 1;
+        state.refreshed_at = UNIX_EPOCH + Duration::from_secs(42);
+        let stale = state.response();
+        assert!(stale.contains(r#""service_state":"stale""#));
+        assert!(stale.contains(r#""verified_at_unix_ms":42000"#));
+        assert!(stale.contains(r#""sequence":1"#));
+        state.error = None;
+        state.max_age = Duration::ZERO;
+        assert!(state.response().contains(r#""service_state":"stale""#));
+    }
+
+    #[test]
+    fn validates_one_conclusive_result_for_the_exact_target() {
+        let assessment = Assessment {
+            script: PathBuf::new(),
+            root: "/checkout".into(),
+            remote: "origin".into(),
+            branch: "main".into(),
+            verify_policy: false,
+            timeout: Duration::from_secs(2),
+        };
+        let good = r#"{"status":"verified win","repository_unchanged":true,"target":{"root":"/checkout","remote":"origin","branch":"main"},"host_state":"dirty"}"#;
+        assert_eq!(assessment.validate(good, Instant::now()).unwrap(), good);
+        for bad in [
+            "invalid".into(),
+            format!("{good}{good}"),
+            good.replace("dirty", "inconclusive"),
+            good.replace("main", "other"),
+            good.replace("true", "false"),
+        ] {
+            assert!(assessment.validate(&bad, Instant::now()).is_err());
+        }
+    }
+
+    #[test]
+    fn child_deadline_and_output_cap() {
+        let start = Instant::now();
+        assert!(bounded(Command::new("sleep").arg("5"), Duration::from_millis(100)).is_err());
+        assert!(start.elapsed() < Duration::from_secs(3));
+        assert!(bounded(
+            Command::new("head").args(["-c", "65537", "/dev/zero"]),
+            Duration::from_secs(2)
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn idle_and_oversize_clients_yield_to_next_reader() {
+        let state = RwLock::new(Snapshot::new(Duration::from_secs(60)));
+        let mut served = 0;
+        for request in [vec![], vec![b'a'; 4097], b"next\n".to_vec()] {
+            let (mut client, server) = UnixStream::pair().unwrap();
+            client.write_all(&request).unwrap();
+            let start = Instant::now();
+            let _ = serve_client(server, &state, &mut served, 4);
+            assert!(start.elapsed() < Duration::from_secs(3));
+            let mut replies = String::new();
+            client.read_to_string(&mut replies).unwrap();
+            assert_eq!(
+                replies.lines().count(),
+                if request.ends_with(b"\n") { 2 } else { 1 }
+            );
+        }
+        assert_eq!(served, 4);
     }
 }

@@ -1,0 +1,54 @@
+# name	class	source
+# Class describes custody at admission. Unknown origins and unverified upstream revisions remain unknown.
+# Cloudflare attribution follows the local skill lock. Preserve upstream notices and review local edits separately.
+# Category: Investigation and planning
+backlog	harness	Harness@8fa2c05
+board	harness	Harness@f00b8aa
+clean	harness	Harness@08b41db
+deep-review	harness	Harness@33ace59
+map	unknown	Harness@435aa1c
+read	unknown	Harness@435aa1c
+scrutiny	harness	Harness@4a6771d
+untangle	harness	Harness@945f954
+# Category: Coordination and delivery
+github	unknown	Harness@435aa1c
+implementation-slice	unknown	Harness@435aa1c
+ns	harness	Harness@36994c5
+rotate	harness	Harness@39d9d62
+tiered-reasoning	harness	Harness@7848ed5
+# Category: Architecture and reasoning
+architecture	unknown	Harness@435aa1c
+atomic-inversion-brutalism	harness	Harness@f9fa0a6
+blueprint-methods	unknown	Harness#23
+contract	unknown	Harness#23
+rubik	harness	Harness@e64081a
+solve-from-first-principles	unknown	Harness#23
+structural-factorization	harness	Harness@df727e3
+# Category: Data and reliability
+anchor-rpc-witness	unknown	Harness#23
+current-history-delta	unknown	Harness#23
+dst	harness	Harness@fe89db1
+rpc-router	owner	RLD-Labs/rpc-router
+# Category: Performance and experiments
+budget	unknown	Harness#23
+latency-optimization	unknown	Harness#23
+me	unknown	Harness#23
+montecarlo	unknown	Harness#23
+web-perf	imported	cloudflare/skills
+# Category: Product and communication
+attention-weighted-narrative	unknown	Harness#23
+audience-expertise	harness	Harness@bd14b30
+effective-writing	harness	Harness@45c0a91
+excalidraw	unknown	Harness#50
+experience-backward-product-design	unknown	Harness#23
+mockup	unknown	Harness#50
+# Category: Cloudflare development and operations
+agents-sdk	imported	cloudflare/skills
+cloudflare-email-service	imported	cloudflare/skills
+cloudflare-one	imported	cloudflare/skills
+cloudflare-one-migrations	imported	cloudflare/skills
+durable-objects	imported	cloudflare/skills
+sandbox-sdk	imported	cloudflare/skills
+turnstile-spin	imported	cloudflare/skills
+workers-best-practices	imported	cloudflare/skills
+wrangler	imported	cloudflare/skills

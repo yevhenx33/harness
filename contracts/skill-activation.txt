@@ -1,4 +1,7 @@
 # Portable core packages. Named sections are opt-in additions to the core.
+# Each skills/ directory appears exactly once and has one skill-provenance.tsv row.
+# Compare membership even without package edits. Added names require discovery,
+# retired names require absence in the selected scope. Never auto-uninstall.
 read
 backlog
 board

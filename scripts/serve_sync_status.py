@@ -16,8 +16,10 @@ else:
 
 
 class StatusState:
-    def __init__(self, target: assessment.Target) -> None:
+    def __init__(self, target: assessment.Target, max_age: float = 125) -> None:
         self.target = target
+        self.max_age = max_age
+        self.completed = 0.0
         self.result = None
         self.error = None
         self.refreshed_at = 0.0
@@ -25,12 +27,17 @@ class StatusState:
         self.sequence = 0
 
     def view(self) -> dict[str, object]:
-        ready = self.result is not None
+        verified = self.result is not None
+        age = time.monotonic() - self.completed
+        if verified:
+            state = "stale" if self.error is not None or age >= self.max_age else "ready"
+        else:
+            state = "error" if self.error is not None else "verifying"
         return {
-            "service_state": "ready" if ready else "error" if self.error else "verifying",
+            "service_state": state,
             "sequence": self.sequence,
-            "verified_at_unix_ms": round(self.refreshed_at * 1000) if ready else None,
-            "age_ms": round((time.time() - self.refreshed_at) * 1000) if ready else None,
+            "verified_at_unix_ms": round(self.refreshed_at * 1000) if verified else None,
+            "age_ms": round(age * 1000) if verified else None,
             "refreshing": self.refreshing,
             "result": self.result,
             "error": self.error,
@@ -41,24 +48,41 @@ class StatusState:
             return
         self.refreshing = True
         try:
-            result = await asyncio.to_thread(assessment.assess, timeout, target=self.target)
-            if result["status"] == "inconclusive":
+            # A timed-out thread cannot be killed. Drain it before another attempt.
+            worker = asyncio.create_task(asyncio.to_thread(assessment.assess, timeout, target=self.target))
+            done, _ = await asyncio.wait({worker}, timeout=timeout)
+            if not done:
+                self.error = "sync assessment timed out"
+                await asyncio.gather(worker, return_exceptions=True)
+                return
+            result = worker.result()
+            if (result.get("status") != "verified win" or result.get("target") != self.target.identity()
+                    or result.get("repository_unchanged") is not True
+                    or result.get("host_state") not in (
+                        "up-to-date", "fast-forward-available", "ahead", "dirty", "diverged")):
                 raise RuntimeError("sync assessment inconclusive")
             self.result = result
             self.error = None
             self.refreshed_at = time.time()
+            self.completed = time.monotonic()
             self.sequence += 1
+        except asyncio.CancelledError:
+            self.error = "sync assessment cancelled"
+            raise
         except Exception as error:  # preserve the last verified result
-            self.error = str(error)
+            self.error = str(error)[:512] or "sync assessment failed"
         finally:
             self.refreshing = False
 
 
 async def respond(state: StatusState, _reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-    writer.write(json.dumps(state.view(), separators=(",", ":")).encode() + b"\n")
-    await writer.drain()
-    writer.close()
-    await writer.wait_closed()
+    try:
+        writer.write(json.dumps(state.view(), separators=(",", ":")).encode() + b"\n")
+        await asyncio.wait_for(writer.drain(), 1)
+    except (OSError, asyncio.TimeoutError):
+        writer.transport.abort()
+    finally:
+        writer.close()
 
 
 async def refresh_loop(state: StatusState, interval: float, timeout: int) -> None:
@@ -68,9 +92,11 @@ async def refresh_loop(state: StatusState, interval: float, timeout: int) -> Non
 
 
 async def serve(socket_path: Path, interval: float, timeout: int, target: assessment.Target) -> None:
+    if not 0.1 <= interval <= 86400 or not 1 <= timeout <= 3600:
+        raise ValueError("use interval 0.1..86400s and timeout of 1..3600s")
     if socket_path.exists():
         raise RuntimeError(f"socket already exists: {socket_path}")
-    state = StatusState(target)
+    state = StatusState(target, interval + timeout)
     server = await asyncio.start_unix_server(lambda r, w: respond(state, r, w), path=socket_path)
     os.chmod(socket_path, 0o600)
     refresher = asyncio.create_task(refresh_loop(state, interval, timeout))
