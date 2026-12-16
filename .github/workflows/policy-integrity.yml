@@ -7,22 +7,104 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   policy-integrity:
     name: policy-integrity
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      HARNESS_RELEASE_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
     steps:
       - name: Check out repository
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Set up Python
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.11"
-      - name: Verify harness
+      # A PR can populate its own Actions cache scope. Only accept an artifact
+      # from this workflow's successful main push at the exact trusted base.
+      - name: Identify build inputs
+        id: inputs
+        continue-on-error: true
+        shell: bash
+        run: |
+          rustc -Vv > "$RUNNER_TEMP/toolchain"
+          cargo -V >> "$RUNNER_TEMP/toolchain"
+          key=$(cat "$RUNNER_TEMP/toolchain" Cargo.lock | sha256sum | cut -d' ' -f1)
+          echo "name=harness-v1-$RUNNER_OS-$RUNNER_ARCH-$key" >> "$GITHUB_OUTPUT"
+
+      - name: Restore trusted main build
+        if: steps.inputs.outcome == 'success'
+        timeout-minutes: 1
+        continue-on-error: true
+        working-directory: ${{ runner.temp }}
         env:
-          HARNESS_RELEASE_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: python3 scripts/verify_harness.py
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ steps.inputs.outputs.name }}
+        shell: bash
+        run: |
+          if [[ -z "$GH_TOKEN" ]]; then echo "Cold build: no artifact access"; exit 0; fi
+          [[ "$HARNESS_RELEASE_BASE" =~ ^[0-9a-f]{40}$ ]]
+          api="repos/$GITHUB_REPOSITORY/actions"
+          query="branch=main&event=push&status=success&head_sha=$HARNESS_RELEASE_BASE&per_page=1"
+          run=$(gh api "$api/workflows/policy-integrity.yml/runs?$query" --jq '.workflow_runs[0].id // empty')
+          if [[ -z "$run" ]]; then echo "Cold build: no successful main base"; exit 0; fi
+          metadata=$(gh api "$api/runs/$run/artifacts?name=$NAME" |
+            jq -r --arg name "$NAME" '.artifacts[] | select(.name == $name and .expired == false and .size_in_bytes <= 100663296) | [.id,.digest] | @tsv')
+          if [[ -z "$metadata" ]]; then echo "Cold build: no matching artifact"; exit 0; fi
+          read -r id digest <<< "$metadata"
+          [[ "$id" =~ ^[0-9]+$ && "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          gh api "$api/artifacts/$id/zip" > build.zip
+          unset GH_TOKEN
+          echo "${digest#sha256:}  build.zip" | sha256sum --check
+          mkdir -m 700 incoming incoming/build incoming/crates
+          unzip -p build.zip build.tar.zst | tar --zstd -xpf - -C incoming
+          mv incoming verify
+          echo "Restored main run $run artifact $id"
+
+      # Validate reuse or bootstrap missing locked Cargo artifacts. No checks
+      # run here, including on the first PR before main has saved a build.
+      - name: Prepare Cargo build
+        id: prepare
+        env: &build-env
+          HARNESS_VERIFY_CACHE: ${{ runner.temp }}/verify/build
+          CARGO_HOME: ${{ runner.temp }}/verify/crates
+        run: |
+          mkdir -p -m 700 "$HARNESS_VERIFY_CACHE" "$CARGO_HOME"
+          time python3 -B scripts/verify_harness.py --prepare
+
+      - name: Verify harness
+        # A failed bootstrap remains red and must not suppress the other gates.
+        if: ${{ !cancelled() && steps.prepare.outcome != 'skipped' }}
+        env: *build-env
+        run: time python3 scripts/verify_harness.py
+
+      - name: Package reusable build outputs
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.inputs.outcome == 'success'
+        id: package
+        continue-on-error: true
+        working-directory: ${{ runner.temp }}/verify
+        run: |
+          # Only the sealed target and public crates.io inputs. Never archive
+          # Cargo home, credentials, checkout, test output or runner settings.
+          files=(build/harness-target-v1 build/harness-seal-v1 crates/registry/{cache,index,src}/index.crates.io-*)
+          # 768 MiB raw, 96 MiB transfer including the outer ZIP.
+          bytes=$(du -sbc "${files[@]}" | tail -1 | cut -f1)
+          if (( bytes > 805306368 )); then echo "Skipping oversized build"; exit 0; fi
+          tar -I 'zstd -3 --long=27 -T2' -cf ../build.tar.zst "${files[@]}"
+          if (( $(stat -c %s ../build.tar.zst) < 100000000 )); then echo 'ready=true' >> "$GITHUB_OUTPUT"; fi
+
+      - name: Save main build
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.package.outputs.ready == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        continue-on-error: true
+        with:
+          name: ${{ steps.inputs.outputs.name }}
+          path: ${{ runner.temp }}/build.tar.zst
+          compression-level: 0
+          retention-days: 7
