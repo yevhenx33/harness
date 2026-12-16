@@ -35,6 +35,7 @@ class HarnessVerificationTest(unittest.TestCase):
         ])
         self.assertEqual(commands["release-boundary"][1:], ("release", str(ROOT), "baseline"))
         self.assertEqual(commands["activation-source"][1:], ("skills", str(ROOT)))
+        self.assertEqual(commands["tests"], (sys.executable, "-B", "scripts/run_python_tests.py"))
         for compile_step, run_step, source in (
             ("rust-test-build", "release-activation-tests", "tests/release_activation.rs"),
             ("sync-test-build", "sync-status-tests", "scripts/serve_sync_status.rs"),
@@ -266,6 +267,110 @@ class CargoReuseTest(unittest.TestCase):
             self.keys.side_effect = [self.inputs, (b"z" * 32, *self.inputs[1:])]
             self.assertEqual(main(prepare=True), 1)
             self.assertFalse(any(self.cache.rglob("large")))
+
+
+class RestoredCheckoutTest(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.repo = root / "checkout"
+        self.cache = root / "runner" / "cache"
+        self.cache.mkdir(mode=0o700, parents=True)
+        self.enterContext(patch.object(verifier, "ROOT", self.repo))
+        self.enterContext(patch.dict(os.environ, HARNESS_CI_RESTORED="1", GITHUB_ACTIONS="true",
+                                     RUNNER_ENVIRONMENT="github-hosted", GITHUB_WORKSPACE=str(self.repo),
+                                     RUNNER_TEMP=str(self.cache.parent)))
+        self.log = self.enterContext(contextlib.redirect_stderr(io.StringIO()))
+        self.active = self.repo / "tools/skill-discovery/src/main.rs"
+        self.other = self.repo / "tools/harness-evidence/tests/cli.rs"
+        self.shared = self.repo / "scripts/skill_profiles.rs"
+        self.paths = [self.active, self.other, self.shared]
+        for path in self.paths:
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b"fixture")
+        self.target = self.cache / "harness-target-v1"
+        self.seal = self.cache / "harness-seal-v1"
+        verifier.reset_target(self.target)
+        self.product = self.target / "artifact"
+        self.product.write_bytes(b"product")
+        self.seal.write_bytes(b"".join(self.inputs()) + verifier.fingerprint(verifier.files_under(self.target)))
+        for path in self.paths:
+            os.utime(path, ns=(self.stamp, self.stamp))
+
+    stamp = 1_800_000_000_000_000_000
+
+    def inputs(self, sources=None):
+        return (b"a" * 32, verifier.fingerprint([self.active, self.shared], sources),
+                verifier.fingerprint([self.other], sources))
+
+    def test_only_verified_restored_package_sources_are_backdated(self):
+        with (
+            patch.object(verifier, "build_inputs", side_effect=self.inputs),
+            patch.object(verifier, "cargo_checks", return_value=[]),
+            patch.object(subprocess, "run") as clean,
+        ):
+            for key, value in (("HARNESS_CI_RESTORED", "0"), ("GITHUB_ACTIONS", "false"),
+                               ("RUNNER_ENVIRONMENT", "self-hosted"), ("GITHUB_WORKSPACE", "/other"),
+                               ("RUNNER_TEMP", "/other")):
+                with patch.dict(os.environ, {key: value}):
+                    self.assertEqual(verifier.verify_cargo(self.repo, self.cache, False), [])
+                    self.assertTrue(all(path.stat().st_mtime_ns == self.stamp for path in self.paths))
+            self.shared.write_bytes(b"changed")
+            os.utime(self.shared, ns=(self.stamp, self.stamp))
+            self.assertEqual(verifier.verify_cargo(self.repo, self.cache, False), [])
+            clean.assert_called_once()
+            self.assertIn("harness-skill-discovery", clean.call_args.args[0])
+            self.assertEqual(self.active.stat().st_mtime_ns, self.stamp)
+            self.assertEqual(self.shared.stat().st_mtime_ns, self.stamp)
+            self.assertLess(self.other.stat().st_mtime_ns, self.product.stat().st_mtime_ns)
+
+    def test_invalid_product_prevents_timestamp_changes(self):
+        sources = {}
+        self.product.write_bytes(b"corrupt")
+        self.assertTrue(verifier.refresh(self.target, self.seal, self.inputs(sources), sources))
+        self.assertTrue(all(path.stat().st_mtime_ns == self.stamp for path in self.paths))
+
+    def test_one_full_invocation_seals_rebuilt_products_without_prepare(self):
+        updated = []
+
+        def run(build, target, prepare):
+            self.assertFalse(prepare)
+            self.assertEqual(target, self.target)
+            updated.append(self.product.read_bytes())
+            self.product.write_bytes(b"rebuilt")
+            return []
+
+        with (
+            patch.object(verifier, "build_inputs", side_effect=self.inputs),
+            patch.object(verifier, "cargo_checks", side_effect=run),
+        ):
+            for _ in range(2):
+                self.assertEqual(verifier.verify_cargo(self.repo, self.cache, False), [])
+        self.assertEqual(updated, [b"product", b"rebuilt"])
+        self.assertIn("cargo cache: unchanged", self.log.getvalue())
+
+    def test_source_replacement_and_links_never_redirect_writes(self):
+        sources = {}
+        self.inputs(sources)
+        external = self.repo.parent / "outside"
+        self.other.rename(external)
+        self.other.symlink_to(external)
+        with self.assertRaises((ValueError, OSError)):
+            verifier.align_checkout(sources, set(verifier.PACKAGES))
+        self.other.unlink()
+        self.other.hardlink_to(external)
+        with self.assertRaises(ValueError):
+            verifier.align_checkout({self.other: self.other.stat()}, set(verifier.PACKAGES))
+        self.assertEqual(external.stat().st_mtime_ns, self.stamp)
+        self.assertEqual(self.active.stat().st_mtime_ns, self.stamp)
+        outside = self.repo.parent / "outside-dir"
+        self.shared.parent.rename(outside)
+        self.shared.parent.symlink_to(outside, target_is_directory=True)
+        with self.assertRaises(OSError):
+            verifier.align_checkout({self.shared: self.shared.stat()}, set(verifier.PACKAGES))
+        self.assertEqual(self.shared.stat().st_mtime_ns, self.stamp)
+        self.active.write_bytes(b"changed")
+        with self.assertRaises(ValueError):
+            verifier.align_checkout({self.active: sources[self.active]}, set(verifier.PACKAGES))
 
 
 if __name__ == "__main__":
