@@ -416,28 +416,31 @@ enum Retry {
     Transient,
     Inventory(String, String),
 }
-fn evaluate(
+// Both the pending queue and first-parent replay must resolve publication before
+// mutating the checkpoint. A superseded release has no applicable public result.
+fn resolve(
     c: &Config,
     api: &impl StatusApi,
     codex: &Path,
     commit: &str,
     head: &str,
-) -> (bool, Retry, &'static str) {
-    match api.check(c, commit, head, codex) {
+) -> Result<Retry> {
+    let (ok, retry, description) = match api.check(c, commit, head, codex) {
         Ok(names) if names.is_empty() => (true, Retry::None, "No profiled skill changed"),
         Ok(names) => {
             eprintln!("{commit}: verified {}", names.join(", "));
             (true, Retry::None, "Local skill discovery verified")
         }
         Err(e) => {
+            if let Some(reason) = e.downcast_ref::<remote::Superseded>() {
+                // Keep the existing context ownership and pagination checks even without a POST.
+                api.current(c, commit)?;
+                writeln!(std::io::stderr().lock(),
+                    "historical/unverified commit={commit} tip={head} context={} reason={reason} status=unchanged", c.context)?;
+                return Ok(Retry::None);
+            }
             eprintln!("{commit}: local discovery unverified: {e}");
-            if e.is::<remote::Superseded>() {
-                (
-                    false,
-                    Retry::None,
-                    "Historical skill selection superseded; discovery unverified",
-                )
-            } else if e.downcast_ref::<Unprofiled>().is_some() {
+            if e.is::<Unprofiled>() {
                 (
                     false,
                     Retry::None,
@@ -455,7 +458,15 @@ fn evaluate(
                 (false, retry, "Local discovery unverified; see host journal")
             }
         }
-    }
+    };
+    publish(
+        c,
+        api,
+        commit,
+        if ok { "success" } else { "failure" },
+        description,
+    )?;
+    Ok(retry)
 }
 
 pub fn configured_check(path: &Path, commit: &str, codex: &Path, gh: &Path) -> Result<Vec<String>> {
@@ -606,6 +617,8 @@ mod tests {
         .unwrap();
     }
     struct FakeApi {
+        superseded: RefCell<Option<String>>,
+        conflict: Cell<bool>,
         cache: PathBuf,
         statuses: RefCell<BTreeMap<(String, String), (String, String)>>,
         head_reads: Cell<usize>,
@@ -617,6 +630,8 @@ mod tests {
         fn new(f: &Fixture) -> Self {
             Self {
                 cache: f.cache.clone(),
+                superseded: RefCell::new(None),
+                conflict: Cell::new(false),
                 statuses: RefCell::new(BTreeMap::new()),
                 head_reads: Cell::new(0),
                 posts: Cell::new(0),
@@ -656,7 +671,9 @@ mod tests {
             Ok(commits)
         }
         fn check(&self, c: &Config, commit: &str, head: &str, codex: &Path) -> Result<Vec<String>> {
-            let _ = head;
+            if commit != head && self.superseded.borrow().as_deref() == Some(commit) {
+                return Err(remote::Superseded("new package replaced".into()).into());
+            }
             check(
                 &self.cache,
                 commit,
@@ -676,6 +693,9 @@ mod tests {
             }
         }
         fn current(&self, c: &Config, sha: &str) -> Result<Option<(String, String)>> {
+            if self.conflict.get() {
+                return Err("conflicting status author".into());
+            }
             Ok(self
                 .statuses
                 .borrow()
@@ -970,6 +990,57 @@ mod tests {
         assert_eq!(load_state(&f.c).unwrap().last, new);
     }
     #[test]
+    fn superseded_replay_preserves_absence_and_pending_failure() {
+        for pending in [false, true] {
+            let f = fixture();
+            let api = FakeApi::new(&f);
+            let first = add_skill(&f);
+            if pending {
+                poll(&f.c, &f.codex, &api).unwrap();
+                assert!(load_state(&f.c).unwrap().held.contains_key(&first));
+            }
+            let prior = api.current(&f.c, &first).unwrap();
+            assert_eq!(
+                prior.as_ref().map(|s| s.0.as_str()),
+                pending.then_some("failure")
+            );
+            let posts = api.posts.get();
+            fs::write(f.source.join("skills/new/SKILL.md"), "replacement").unwrap();
+            command(&f.source, &["commit", "-qam", "replace"]);
+            command(&f.source, &["push", "-q", "origin", "HEAD:refs/heads/main"]);
+            let tip = command(&f.source, &["rev-parse", "HEAD"]);
+            install(&f);
+            api.superseded.replace(Some(first.clone()));
+            api.bad_actor.set(true);
+            assert!(poll(&f.c, &f.codex, &api).is_err());
+            assert_eq!(
+                load_state(&f.c).unwrap().last,
+                if pending { &first } else { &f.c.baseline }.as_str()
+            );
+            api.bad_actor.set(false);
+            api.conflict.set(true);
+            assert!(poll(&f.c, &f.codex, &api).is_err());
+            assert_eq!(api.posts.get(), posts);
+            assert_eq!(
+                load_state(&f.c).unwrap().last,
+                if pending {
+                    first.as_str()
+                } else {
+                    f.c.baseline.as_str()
+                }
+            );
+            api.conflict.set(false);
+            poll(&f.c, &f.codex, &api).unwrap();
+            let state = load_state(&f.c).unwrap();
+            assert_eq!(state.last, tip);
+            assert!(state.pending.is_empty() && state.held.is_empty() && state.retries.is_empty());
+            assert_eq!(api.current(&f.c, &first).unwrap(), prior);
+            assert_eq!(api.current(&f.c, &tip).unwrap().unwrap().0, "success");
+            poll(&f.c, &f.codex, &api).unwrap();
+            assert_eq!(api.posts.get(), posts + 1);
+        }
+    }
+    #[test]
     fn backlog_progress_is_ordered_and_bounded() {
         let f = fixture();
         let api = FakeApi::new(&f);
@@ -1145,14 +1216,7 @@ fn poll(c: &Config, codex: &Path, api: &impl StatusApi) -> Result<()> {
     }
     if let Some(index) = due {
         let commit = state.pending[index].clone();
-        let (ok, retry, description) = evaluate(c, api, codex, &commit, &head);
-        publish(
-            c,
-            api,
-            &commit,
-            if ok { "success" } else { "failure" },
-            description,
-        )?;
+        let retry = resolve(c, api, codex, &commit, &head)?;
         state.pending.remove(index);
         state.record(&commit, retry, now, key);
         save_state(c, &state)?;
@@ -1161,14 +1225,7 @@ fn poll(c: &Config, codex: &Path, api: &impl StatusApi) -> Result<()> {
         if state.pending.len() >= MAX_PENDING {
             return Err("pending discovery queue full; manual reconciliation required".into());
         }
-        let (ok, retry, description) = evaluate(c, api, codex, commit, &head);
-        publish(
-            c,
-            api,
-            commit,
-            if ok { "success" } else { "failure" },
-            description,
-        )?;
+        let retry = resolve(c, api, codex, commit, &head)?;
         state.record(commit, retry, now, key);
         state.last = commit.to_owned();
         save_state(c, &state)?;

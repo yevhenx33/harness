@@ -134,7 +134,8 @@ impl<'a> Client<'a> {
                 .get("path")
                 .and_then(Value::as_str)
                 .ok_or("skill tree missing name")?;
-            if name.contains('/')
+            if entry.get("mode").and_then(Value::as_str) != Some("040000")
+                || name.contains('/')
                 || name.is_empty()
                 || !name
                     .bytes()
@@ -312,20 +313,22 @@ impl<'a> Client<'a> {
         if head != commit {
             let latest = self.snapshot(&self.tree(head, false)?)?;
             let current = skill_profiles::select(&latest.profiles, &options.profile)?;
-            if changes.active.iter().any(|name| {
-                !current.contains(name)
-                    || (latest.skills.contains_key(name)
-                        && new.skills.get(name) != latest.skills.get(name))
-            }) || changes.removed.iter().any(|n| current.contains(n))
-            {
-                return Err(Superseded.into());
+            // Validate every affected selection before accepting any replacement.
+            for name in changes.active.iter().chain(&changes.removed) {
+                if current.contains(name) && !latest.skills.contains_key(name) {
+                    return Err(format!("current skill source missing: {name}").into());
+                }
             }
-            if changes
-                .active
-                .iter()
-                .any(|n| !latest.skills.contains_key(n))
-            {
-                return Err("current skill source missing".into());
+            for name in &changes.active {
+                if !current.contains(name) {
+                    return Err(Superseded(format!("{name} left selected profile")).into());
+                }
+                if latest.skills[name] != new.skills[name] {
+                    return Err(Superseded(format!("{name} package tree replaced")).into());
+                }
+            }
+            if let Some(name) = changes.removed.iter().find(|name| current.contains(*name)) {
+                return Err(Superseded(format!("{name} returned to selected profile")).into());
             }
         }
         let cwd = fs::canonicalize(cwd)?;
@@ -371,10 +374,10 @@ fn blob_id(bytes: &[u8]) -> String {
     )
 }
 #[derive(Debug)]
-pub(super) struct Superseded;
+pub(super) struct Superseded(pub(super) String);
 impl std::fmt::Display for Superseded {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("historical selection superseded at branch tip")
+        write!(f, "superseded at branch tip: {}", self.0)
     }
 }
 impl std::error::Error for Superseded {}
@@ -626,6 +629,23 @@ cat "${key%%\?*}"
         assert!(check(&Client::new(&gh, "owner/repo", &dir), &head)
             .unwrap_err()
             .is::<Superseded>());
+        // A replaced first package must not mask missing or malformed evidence for another.
+        for malformed in [false, true] {
+            let mut rows = skills.clone();
+            if malformed {
+                rows[1]["sha"] = json!("bad");
+            } else {
+                rows.remove(1);
+            }
+            fs::write(dir.join(id(7)), tree(id(7), json!(rows)).to_string()).unwrap();
+            let error = check(&Client::new(&gh, "owner/repo", &dir), &head).unwrap_err();
+            assert!(!error.is::<Superseded>());
+            assert!(error.to_string().contains(if malformed {
+                "invalid or duplicate"
+            } else {
+                "current skill source missing"
+            }));
+        }
         fs::remove_dir_all(dir).unwrap();
     }
     #[test]
