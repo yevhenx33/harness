@@ -11,7 +11,7 @@ Validate indexed facts against direct same-block onchain witnesses. Treat the in
 
 This skill is generic. Do not assume the data is account, lending, token, oracle, pool, or protocol-specific unless the current task provides an adapter or schema.
 
-For RLD's deployed acquisition router, service ownership is `RLD-Labs/rpc-router`; use the `rpc-router` skill for operations. Prove archive capability on the chosen lane at the selected anchor. A live head quorum is not a same-block witness of indexed rows. Current typed calls validate header/hash metadata but execute by block number; do not claim EIP-1898 hash-pinned execution from that validation.
+For operations, consult the authorized service owner's current instructions. Prove archive capability on the chosen lane at the selected anchor. A live head quorum is not a same-block witness of indexed rows. Current typed calls validate header/hash metadata but execute by block number; do not claim EIP-1898 hash-pinned execution from that validation.
 
 ## Non-Negotiables
 

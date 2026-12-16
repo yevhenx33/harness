@@ -38,13 +38,18 @@ def checks(build: Path) -> tuple[tuple[str, tuple[str, ...]], ...]:
 
 def run_checks(checks: tuple) -> list[str]:
     environment = os.environ | {"PYTHONDONTWRITEBYTECODE": "1"}
+    # Cargo targets live for one verification only. Keep debug assertions and
+    # overflow checks, but skip symbol data and incremental rebuild state.
+    cargo_environment = environment.copy()
+    cargo_environment.setdefault("CARGO_PROFILE_TEST_DEBUG", "0")
+    cargo_environment.setdefault("CARGO_PROFILE_TEST_INCREMENTAL", "false")
     failures: list[str] = []
     for name, command in checks:
         try:
             result = subprocess.run(
                 command,
                 cwd=ROOT,
-                env=environment,
+                env=cargo_environment if command[0] == "cargo" else environment,
                 check=False,
                 timeout=CHECK_TIMEOUT_SECONDS,
             )

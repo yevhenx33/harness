@@ -67,6 +67,22 @@ class HarnessVerificationTest(unittest.TestCase):
         for call in run.call_args_list:
             self.assertEqual(call.kwargs["timeout"], 300)
 
+    def test_disposable_cargo_builds_respect_diagnostic_overrides(self) -> None:
+        inventory = checks(Path("/external/build"))
+        for overrides in ({}, {"CARGO_PROFILE_TEST_DEBUG": "2", "CARGO_PROFILE_TEST_INCREMENTAL": "true"}):
+            with (
+                self.subTest(overrides=overrides),
+                patch.dict("os.environ", overrides, clear=True),
+                patch("scripts.verify_harness.subprocess.run", return_value=subprocess.CompletedProcess([], 0)) as run,
+            ):
+                self.assertEqual(run_checks(inventory), [])
+                for call in run.call_args_list:
+                    env = call.kwargs["env"]
+                    expected = {"PYTHONDONTWRITEBYTECODE": "1", **overrides}
+                    if call.args[0][0] == "cargo" and not overrides:
+                        expected.update(CARGO_PROFILE_TEST_DEBUG="0", CARGO_PROFILE_TEST_INCREMENTAL="false")
+                    self.assertEqual(env, expected)
+
     def test_failed_gate_fails_verification(self) -> None:
         with (
             patch("scripts.verify_harness.run_checks", return_value=["sync-status-tests"]),

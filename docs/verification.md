@@ -1,7 +1,9 @@
 # Verification and policy release
 
-Run from the combined workspace root on Linux with Python 3.11, Rust 1.75+,
-Cargo, Git history, GNU `timeout` and `jq` available.
+Run from the root of a full Git clone on Linux with Python 3.11, Rust 1.75+,
+Cargo, a C compiler, GNU `timeout` and `jq`. Cargo may need network access
+to download locked dependencies. The [quickstart](../README.md#quickstart)
+needs only Git and Python.
 
 ```sh
 PYTHONDONTWRITEBYTECODE=1 python3 scripts/verify_harness.py
@@ -10,11 +12,31 @@ PYTHONDONTWRITEBYTECODE=1 python3 scripts/verify_harness.py
 For a focused catalog check, run `python3 -B -m unittest discover -s tests -p "test_*catalog.py"`.
 The full command also runs the locked Cargo workspace packages with two build jobs.
 
+The verifier discards its build directory after each run. To reduce work on
+single-use builds, Cargo tests omit debug symbols and incremental artifacts
+by default. Assertions and overflow checks stay enabled. To restore source
+locations in backtraces and incremental compilation for one run, use
+
+```sh
+CARGO_PROFILE_TEST_DEBUG=2 CARGO_PROFILE_TEST_INCREMENTAL=true \
+  python3 -B scripts/verify_harness.py
+```
+
+The [build comparison](evaluations/verification-performance.md) predates the
+additional release tests. Warm runs with reused build outputs gave mixed results.
+
 The verifier builds Rust gates/tests outside the checkout, verifies policy history,
 checks profiled skill sources, and runs regression checks. `HARNESS_RELEASE_BASE`
 defaults locally to `main`; CI supplies the PR base or previous push commit with
 full history. Unavailable or unrelated baselines fail. Installed-package parity
 uses the separate [activation check](installation.md).
+
+If `main` is missing locally, set `HARNESS_RELEASE_BASE` to the trusted base
+commit for the change. Verify it is present and an ancestor of `HEAD`. A ZIP
+archive lacks this history. If the check fails, inspect the failing step
+before changing the base.
+
+## Policy releases
 
 A policy release updates AGENTS.md, adds the next immutable snapshot, marks it
 Current and its predecessor Superseded, and records all snapshot SHA-256 values
@@ -28,10 +50,9 @@ requires frozen tasks, matched model/effort/inputs/tools/oracles, and reporting 
 completion, authority/reporting errors, interventions, unnecessary stops, and cost.
 Do not claim improvement from wording changes or decision simulations alone.
 
-The [focused v024 comparison](evaluations/v024-focused-comparison.md) records
-source findings, executable regressions, and a completed six-case decision
-comparison, with its limits. The earlier [comparison plan](evaluations/v024-comparison-plan.md) is an
-unexecuted proposal; its twelve-trial procedure is not itself a release requirement.
+The [E-02 plan](evaluations/methods-e02-plan.md) and [results](evaluations/methods-e02-results.md)
+cover written decisions using guidance from `39d9d62` and `ac2cafd`.
+The study excludes skill discovery, implementation and deployed behavior.
 
 ## Local evidence diagnostics
 
@@ -51,7 +72,7 @@ and [assessment tool](../scripts/run_sync_assessment.py) support a bounded read-
 comparison of a checkout with its remote branch.
 
 ```sh
-python3 scripts/run_sync_assessment.py --root "$CHECKOUT" --remote upstream --branch release/next
+python3 scripts/run_sync_assessment.py --root "$CHECKOUT" --remote origin --branch main
 ```
 
 The checkout must be on the selected branch. If the live remote moved and its
