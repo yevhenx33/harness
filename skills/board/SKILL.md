@@ -8,6 +8,13 @@ description: Turn a set of problems into an owner-based task table for the user 
 Convert the supplied problems and evidence into one Markdown table. Planning is
 read-only by default. The user dispatches the rows and coordinates integration.
 
+Recover the problems, owners, acceptance checks and dependencies from the
+request, prior decisions and available evidence. Ask one focused question only
+if a remaining gap materially changes an assignment or its verification.
+Keep independent rows actionable. Mark only affected work blocked and name
+the missing fact. An API and a UI can share a contract without either task
+having to wait for the other.
+
 | Problem | Blocker | Invariants | Expected Outcome | Budget (latency, disk, memory, CPU) | Owner | Write Scope | Status |
 |---|---|---|---|---|---|---|
 
@@ -28,14 +35,14 @@ read-only by default. The user dispatches the rows and coordinates integration.
   Use Proposed, Ready, In progress, Blocked, Ready for integration, or Integrated.
 
 Group rows by owner. After the table, add a numbered **Dispatch order** with
-one short line per step. Start each step only after all rows in the previous
-step meet their handoff or acceptance criteria. Group row IDs in one step
-only when prerequisites, write scopes, and shared budgets allow parallel work.
-Keep specific gates in the table's Blocker column.
+one short line per step. Order work by confirmed prerequisites and resource
+constraints. Name the specific gates in the Blocker column. Group parallel
+rows only when write scopes, prerequisites and shared budgets allow it.
+Distinguish a dependency on verification from a dependency on implementation.
 
 ### Example dispatch order
 
-Start each step after all tasks in the previous step are done. The table lists
+In this example each step requires all tasks in the previous step. The table lists
 any additional gates.
 
 1. **R-01 + A-01 in parallel** — implement recovery and prepare the Aave check.

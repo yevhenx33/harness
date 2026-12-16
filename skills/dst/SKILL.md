@@ -5,6 +5,11 @@ description: Use for stateful changes where correctness or progress depends on t
 
 # Deterministic Simulation Testing
 
+Use `dst` directly for simulation design, execution or replay. For a requested
+behavior change, `implementation-slice` leads the fix and `dst` checks the
+ordering risks. A simulation request alone grants no authority to change
+the behavior under test.
+
 Apply during design as well as verification. Start with the existing task
 invariants and the smallest owning component whose behavior depends on event
 order. Reuse its simulator or test runner where available. Use the real logic

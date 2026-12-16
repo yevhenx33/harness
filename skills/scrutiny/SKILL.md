@@ -20,16 +20,18 @@ evidence supports at the deadline.
   the mechanism. For several objectives, respect the user's priorities and
   evaluate each against its own evidence.
 
-Ask for whichever required input is missing or ambiguous before starting the
-timed audit. Infer the target, scope and constraints from the task when clear.
-Ask only when a material ambiguity remains after checking available context.
+Use the request and immediately available context to identify the target,
+scope and constraints. Ask only for a missing required input or a material
+ambiguity that prevents starting. Once the target is identifiable, locating
+its code and evidence is timed audit work.
 
 ## Bound the work
 
 Record the start and deadline from a reliable clock. Honor any agreed start,
 deadline or prerequisite, such as completion of implementation and its required
-checks. Otherwise start once the required inputs and target are clear. Include
-audit setup, investigation and reporting in the window. Keep the same deadline
+checks. Otherwise start as soon as the duration, objective and target are
+known. Include all setup, investigation and reporting in the window.
+Keep the same deadline
 across checkpoints, corrections, context changes and recoverable setup failures
 unless the user changes it.
 
