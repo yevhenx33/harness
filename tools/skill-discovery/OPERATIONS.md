@@ -187,9 +187,13 @@ An early disconnect alone cannot establish its cause.
 Transient failures retry after five minutes, doubling to six hours. A changed
 branch tip invalidates prior retry decisions so the checker can compare affected
 packages with the newer selection. If a newer tree or selection supersedes an
-affected change, the historical check ends with a confirmed failure status.
-It cannot attest to past discovery. A matching historical check verifies the
-installation at check time only.
+affected change, the monitor checks status ownership and journals
+`historical/unverified` with the exact commit, observed tip, context and
+reason. It posts nothing for that commit. An absent status stays absent and
+existing failures remain intact. After journaling, the monitor advances in
+order or retires the pending retry. Neither action establishes success.
+Missing or malformed comparison evidence cannot establish supersession.
+A matching historical check verifies the installation at check time only.
 
 Missing, duplicate, stale and invalid installations wait for a change in the
 failed package's directory or nested metadata in either root. The monitor checks
