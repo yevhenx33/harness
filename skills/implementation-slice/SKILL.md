@@ -5,6 +5,10 @@ description: Implement sustainable owner-level changes with incremental processi
 
 # Implementation Slice
 
+For a requested fix or feature, use this method to carry the change through
+acceptance at its owner. When event order matters, pair it with `dst` to
+design and verify failure sequences within the same scope and budget.
+
 Recover the concrete task contract, authority, unfinished requirements, and
 outcome-first design before editing. For a new feature, complete that design pass
 first. For follow-up work, revisit invalidated assumptions rather than repeating

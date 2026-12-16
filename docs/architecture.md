@@ -31,7 +31,7 @@ what the agent does with it.
 | [Policy history](../agents/README.md) | Immutable sequential releases with recorded digests |
 | [Skills](../skills/) | Domain methods and selectively loaded references |
 | [Blueprint catalog](blueprints/README.md) | Source links and retained descriptions where available |
-| [Decisions](decisions/README.md) and [evaluations](evaluations/) | Historical rationale and scoped evidence, not release or activation authority |
+| [Decisions](decisions/README.md) | Historical rationale for policy and architecture choices |
 | [Canonical verifier](../scripts/verify_harness.py) | Policy, release, package, and regression checks; not proof of downstream behavioral improvement |
 | Git and pull requests | Source admission and change review |
 | Tasks and project systems | Outcome evidence, unfinished obligations, runtime and recovery ownership |

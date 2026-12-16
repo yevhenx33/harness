@@ -32,8 +32,7 @@ use, see [installation and discovery](docs/installation.md).
 
 ## Explore and contribute
 
-- Browse [design blueprints](docs/blueprints/README.md), [decisions](docs/decisions/README.md)
-  and [evaluation results](docs/evaluations/).
+- Browse [design blueprints](docs/blueprints/README.md) and [decisions](docs/decisions/README.md).
 - [Contribute a change](CONTRIBUTING.md) or [run the full checks](docs/verification.md).
 - [Report a bug](https://github.com/yevhenx33/harness/issues) or follow the
   [security reporting instructions](SECURITY.md) for sensitive concerns.

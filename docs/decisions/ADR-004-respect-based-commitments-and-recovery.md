@@ -77,7 +77,7 @@ failure dispositions, and versioned recovery.
 
 ## Dependencies, proof obligations, and evidence
 
-The [frozen comparison](../evaluations/respect-v017.md) defines representative
+The [frozen comparison](https://github.com/yevhenx33/harness/blob/harness-2026.12.16.1/docs/evaluations/respect-v017.md) defines representative
 cases, independent expected decisions, release gates, observations, and limits.
 The canonical verification command remains
 `PYTHONDONTWRITEBYTECODE=1 python3 scripts/verify_harness.py`.
