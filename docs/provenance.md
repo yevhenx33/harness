@@ -1,5 +1,12 @@
 # Skill provenance
 
+## Development previews
+
+[Dev Server](../skills/dev-server/SKILL.md) expands the original user-level
+`dev-server-link` guidance into a Harness workflow for managing previews.
+It uses the project’s own launch tools and any applicable port registry.
+The package is separate from the historical attestation below.
+
 ## Project coordination
 
 Harness introduced [coordinator](../skills/coordinator/SKILL.md) and extended

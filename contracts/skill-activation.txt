@@ -27,6 +27,7 @@ effective-writing
 attention-weighted-narrative
 audience-expertise
 coordinator
+dev-server
 ns
 rotate
 montecarlo

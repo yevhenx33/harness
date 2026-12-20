@@ -13,6 +13,7 @@ scrutiny	harness	Harness@4a6771d
 untangle	harness	Harness@945f954
 # Category: Coordination and delivery
 coordinator	harness	Harness v028
+dev-server	harness	Harness development preview workflow
 github	harness	Harness@435aa1cea0fd6d34243d3ee563272894f1b63058 (docs/provenance.md)
 implementation-slice	harness	Harness@435aa1cea0fd6d34243d3ee563272894f1b63058 (docs/provenance.md)
 ns	harness	Harness@36994c5
