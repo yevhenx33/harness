@@ -43,9 +43,9 @@ previous version and local changes before upgrading.
 
 | Profile | Selection |
 |---|---|
-| `core` | 33 portable packages |
-| `project` | Core plus 2 project packages, 35 total |
-| `cloudflare` | Core plus 9 Cloudflare packages, 42 total |
+| `core` | 34 portable packages |
+| `project` | Core plus 2 project packages, 36 total |
+| `cloudflare` | Core plus 9 Cloudflare packages, 43 total |
 
 For two-level coordination, verify the same Harness policy and skills in the
 parent and each service checkout. [Coordinator](../skills/coordinator/SKILL.md)

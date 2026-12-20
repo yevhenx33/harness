@@ -1,0 +1,4 @@
+interface:
+  display_name: "Dev Server"
+  short_description: "Reuse, launch and verify previews with direct localhost links"
+  default_prompt: "Use $dev-server to check port reservations, reuse or launch my preview, and share the verified localhost link."
