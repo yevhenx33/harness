@@ -327,8 +327,27 @@ changes separately from verified ownership transfers.
 
 ## Mark all Codex threads as read
 
-As the final action before reporting a completed rotation in any mode,
-mark all Codex threads as read across all projects and connected hosts,
+For parent and complete organization rotations, the new parent alone owns
+read cleanup and the completion report. After verified transfer and closure,
+the old parent sends one authorized handoff to the new parent with its own
+host, thread and rotation turn IDs, the predecessor list, report details
+and exact cleanup scope. It then ends that turn with a final message stating
+that transfer is complete and cleanup is pending. It must not clear reads,
+wait for a reply or send further messages.
+
+The new parent verifies its ownership and checks the old parent's identified
+turn through the application history. If still running, wait within the
+handoff budget and recheck. Require both the final message confirming transfer
+and successful turn completion before starting cleanup. An idle chat, title
+change or earlier reply is insufficient. If handoff is unavailable, the wait
+expires or evidence is missing, leave cleanup pending for the new parent.
+Resume there from this check without repeating transfer or widening authority.
+
+For standalone and service-owner-only rotations, the rotating chat retains
+cleanup responsibility. In every mode, the cleanup owner performs the
+following once before its completion report.
+
+Mark all Codex threads as read across all projects and connected hosts,
 including archived threads. Run this once per rotation, even when rotating
 the whole organization. Respect any narrower user instruction. Skip this
 step for plans, drafts and incomplete rotations. Leave ChatGPT untouched.
@@ -338,7 +357,9 @@ active and archived Codex history on each host. Use host and thread IDs to
 mark only unread threads as read. Keep concurrency bounded and preserve
 archive state. A recent sidebar listing alone cannot establish full coverage.
 
-Verify the result with a bounded readback. Report unreachable hosts, missing
+Verify the result with a bounded readback. For parent and complete organization
+rotations, explicitly confirm every in-scope predecessor is read by host
+and thread ID, including the old parent. Report unreachable hosts, missing
 pages, unknown states or remaining unread threads as incomplete cleanup.
 Do not repeat the rotation or continuously clear new activity.
 
