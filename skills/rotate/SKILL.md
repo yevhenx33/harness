@@ -312,7 +312,7 @@ For coordinated organizations, the final sidebar state is:
 - The active parent is pinned.
 - Active service owners are unpinned.
 - Closed predecessors are unpinned.
-- Unrelated sidebar entries are preserved.
+- Unrelated sidebar entries retain their titles, placement and archive state.
 
 Do not pin a service owner during rotation, including temporary preparation.
 
@@ -324,6 +324,23 @@ the connection recovers and retry only the missing authorized operation.
 
 Keep conversations accessible for recovery. Report unverified sidebar
 changes separately from verified ownership transfers.
+
+## Mark all Codex threads as read
+
+As the final action before reporting a completed rotation in any mode,
+mark all Codex threads as read across all projects and connected hosts,
+including archived threads. Run this once per rotation, even when rotating
+the whole organization. Respect any narrower user instruction. Skip this
+step for plans, drafts and incomplete rotations. Leave ChatGPT untouched.
+
+Prefer a supported bulk action with that exact scope. Otherwise page through
+active and archived Codex history on each host. Use host and thread IDs to
+mark only unread threads as read. Keep concurrency bounded and preserve
+archive state. A recent sidebar listing alone cannot establish full coverage.
+
+Verify the result with a bounded readback. Report unreachable hosts, missing
+pages, unknown states or remaining unread threads as incomplete cleanup.
+Do not repeat the rotation or continuously clear new activity.
 
 ## Report
 
@@ -338,6 +355,7 @@ For collective rotation, provide the complete mapping:
 
 Include model changes, ownership verification, preserved obligations,
 remaining budgets, active jobs and any incomplete closure or sidebar work.
+State whether all Codex threads were verified read and identify any gaps.
 
 Distinguish prepared successors, transferred ownership and completed
 sidebar cleanup. Claim only the stages directly verified.
