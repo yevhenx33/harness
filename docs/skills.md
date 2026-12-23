@@ -17,7 +17,7 @@ See [skill provenance](provenance.md) for admission history, authorship and cont
 |---|---|---|---|
 | [backlog](../skills/backlog/SKILL.md) | core | By task | Use when asked for a concise, read-only backlog summary of a specific feature covering the problem, proposed solution, and expected outcome. |
 | [board](../skills/board/SKILL.md) | core | By task | Plan up to 10 implementation and qualification phases with owners, measurable gates and a mandatory final $clean phase |
-| [clean](../skills/clean/SKILL.md) | core | By task | Investigate clutter, obsolete artifacts, redundant code, and cleanup opportunities in a requested workspace, service, or host; support explicitly authorized retirement with ownership and recovery checks. |
+| [clean](../skills/clean/SKILL.md) | core | By task | Investigate clutter, redundant code and obsolete artifacts, rank cleanup opportunities and verify what remains |
 | [deep-review](../skills/deep-review/SKILL.md) | core | By task | Review technical documents and research papers for logical, mathematical, and evidential errors using single-agent coverage and challenged findings; not proofreading or a repository security scan. |
 | [map](../skills/map/SKILL.md) | core | By task | Map a named subsystem, protocol, data flow, or dependency chain. |
 | [read](../skills/read/SKILL.md) | core | By task | Read-only investigation, audit, inspection, and reporting. |
