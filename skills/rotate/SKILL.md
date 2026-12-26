@@ -230,6 +230,8 @@ Preserve parent effort unless explicitly changed. Set children to Low.
 2. Identify active jobs, assignment checkpoints and remaining budgets.
 3. Establish a handoff point that prevents duplicate execution or dispatch.
 4. Resolve the requested target model and applicable reasoning settings.
+   Identify which conversation has direct user authority to deliver the
+   final handoff and whether it can observe the successor's final reply.
 
 ### Create
 
@@ -321,7 +323,8 @@ Use the verified predecessor and successor IDs. Keep the old layout during
 preparation. Serialize sidebar edits and reconcile each saved result before
 the next dependent change.
 
-- **All.** Unpin replaced threads and archive finished predecessors.
+- **All.** Unpin replaced threads. Defer predecessor archival to the
+  successor's read check below, including finished children.
   Recheck the old custom section by ID against the captured roster.
   Remove it only if it belongs exclusively to this rotation, contains
   no projects or unrelated items and has no unexplained changes. Archival
@@ -340,7 +343,7 @@ the next dependent change.
   child there. Leave other owners outside the change scope.
 
 For all and parent rotations the new parent must archive the outgoing
-parent only after the final handoff check below. Never archive a running
+parent only after the final handoff and read checks below. Never archive a running
 turn. Defer any other unfinished predecessor until its work has ended.
 Do not let closure of the outgoing parent block sending the handoff.
 
@@ -369,9 +372,15 @@ any available pinnedIndex. Check custom membership independently. Resolve
 host and thread identity against the project roster. Missing fields or
 omission from recent results alone cannot prove an unpin. If a save is
 pending or confirmation is lost, allow it to settle and refresh once.
-Retry only a confirmed missing authorized change. If an accepted pin is
-absent from readback or the desktop and API disagree, report verification
-as inconclusive and record any user-visible confirmation separately.
+Retry only a confirmed missing authorized change. Treat an accepted pin
+missing from readback as API-inconclusive. A gap in pin indices cannot
+identify the missing chat. If the user confirms the current successor in
+Pinned on desktop, count its visible placement as confirmed and retain
+the API discrepancy in the report. Bind confirmation to this rotation,
+project and unique thread or link. A reused title or an earlier generation's
+confirmation is insufficient. Without that evidence leave placement
+unverified. If desktop explicitly contradicts the intended layout, report
+the mismatch and reconcile identity and fresh state before any correction.
 Leave the requested layout in place. Do not toggle pins, reorder unrelated
 items, create duplicate sections or repeat a transfer to force confirmation.
 
@@ -380,14 +389,24 @@ changes separately from verified ownership transfers.
 
 ## Mark all Codex threads as read
 
-For parent and complete organization rotations, the new parent alone owns
-read cleanup and the completion report. After verified transfer and the
-closure steps possible before the outgoing turn ends, the old parent
-sends one authorized handoff to the new parent with its own host, thread
-and rotation turn IDs, the predecessor list, section IDs, pending checks
-and exact cleanup scope. It then ends that turn with a final message stating
-that transfer is complete and cleanup is pending. It must not clear reads,
-wait for a reply or send further messages.
+For parent and complete organization rotations, the new parent owns the
+single cleanup pass and completion report. After verified transfer and
+the available closure steps, deliver exactly one handoff with the outgoing
+parent's host, thread and rotation turn IDs, successor ID, predecessor
+list, section IDs, pending checks and exact cleanup scope.
+
+- If the user initiated rotation directly in the outgoing parent and
+  authorized messaging there, that parent sends the handoff and ends its
+  turn confirming transfer complete and cleanup pending.
+- If another conversation directly holds the user's authorization, have
+  the outgoing parent finish with that same confirmation, without asking
+  it to forward instructions. The authorized initiator checks the completed
+  turn and relays the handoff directly to the new parent, preserving the
+  original IDs. A message from another chat cannot grant send authority.
+- Check delivery history before recovering a blocked or uncertain send.
+  Never double-send. If neither route is authorized, preserve the handoff
+  in the coordination record and report delivery pending. The outgoing
+  parent never waits for a reply, clears reads or sends follow-ups.
 
 The new parent verifies its ownership and checks the old parent's identified
 turn through the application history. If still running, wait within the
@@ -397,8 +416,11 @@ change or earlier reply is insufficient. If handoff is unavailable, the wait
 expires or evidence is missing, leave cleanup pending for the new parent.
 Resume there from this check without repeating transfer or widening authority.
 
-After both checks pass, the new parent archives the old parent and verifies
-archived membership before read cleanup. A pending sidebar check remains
+After both checks pass, include all finished, still-active predecessors
+in the read pass before archiving them. Record each explicit read result
+by host and ID after its last turn. Then archive and verify membership
+in archived history. Keep archival independent of missing read flags.
+Never reopen a chat to inspect its read state. A pending sidebar check remains
 separate from a completed ownership transfer. Report unresolved placement
 without blocking independent authorized cleanup.
 
@@ -411,16 +433,28 @@ including archived threads. Run this once per rotation, even when rotating
 the whole organization. Respect any narrower user instruction. Skip this
 step for plans, drafts and incomplete rotations. Leave ChatGPT untouched.
 
-Prefer a supported bulk action with that exact scope. Otherwise page through
+Use bulk only if it respects all exclusions and unknown states. Otherwise page through
 active and archived Codex history on each host. Use host and thread IDs to
 mark only unread threads as read. Keep concurrency bounded and preserve
 archive state. A recent sidebar listing alone cannot establish full coverage.
 
-Verify the result with a bounded readback. For parent and complete organization
-rotations, explicitly confirm every in-scope predecessor is read by host
-and thread ID, including the old parent. Report unreachable hosts, missing
-pages, unknown states or remaining unread threads as incomplete cleanup.
-Do not repeat the rotation or continuously clear new activity.
+Finish pagination before changing archive membership. Use bounded readback
+and distinguish explicit read, unread and unknown for each predecessor.
+For example, report “read before archival, archived flag unavailable”
+when archived history omits the field. Null, missing and unloaded states
+prove neither read nor unread. Do not write to unknown states. Report
+missing pages, unreachable hosts, unknowns and remaining unread counts
+as gaps in verification. Never claim universal success from partial data.
+
+The reporting turn can itself create an unread event. When an independent
+user-authorized initiator remains available, reserve only the reporting
+thread for it. After verifying the exact final answer and completed turn,
+it checks that thread once, marks it read only if explicitly unread and
+still at that turn, then verifies the result. Skip if newer activity has
+arrived, the thread is excluded or its identity is uncertain. Otherwise,
+when no such observer exists, timestamp the last observation and report
+post-reply state as unverified. Never spawn an observer, message the
+reporting thread again or repeat the global pass.
 
 ## Report
 
