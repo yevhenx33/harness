@@ -73,7 +73,10 @@ Before creating successors, identify:
 - Original titles and creation timestamps.
 - Project, host, working directory and checkout.
 - Current model and reasoning effort.
-- Actual sidebar membership.
+- Actual sidebar membership, including the project section ID, name,
+  ordered item keys, pins and archive states. Match the section through
+  the last verified project mapping or the exact predecessor child IDs.
+  Never infer ownership from a display name alone.
 - Shared Harness baseline and applicable local instructions.
 - Open assignments, dependencies and recovery obligations.
 - Active jobs, remaining budgets and observation windows.
@@ -139,6 +142,11 @@ must not dispatch or begin new implementation before ownership transfers.
 8. Follow the first turn through completion and inspect its result.
 9. Confirm that the successor understands its role, obligations, authority,
    dependencies, evidence and remaining work.
+
+Create coordinated successors directly in the saved project using its
+project ID and intended checkout. Verify that ID and host on every thread
+before transfer. A matching directory or custom section alone is insufficient.
+Never substitute a projectless chat or create a worktree for visibility.
 
 If the application reports a different default directory, verify the
 intended checkout and governing instructions. A read-only mapping may
@@ -254,7 +262,8 @@ must not independently resume implementation or issue assignments.
 14. Verify that only the successor organization is active.
 15. Confirm that the new parent and children resolve the same current
     ownership directory.
-16. Apply the authorized sidebar changes and close predecessor chats.
+16. Apply the project sidebar procedure below. Hand off final archival of
+    the outgoing parent to the successor after the outgoing turn ends.
 
 Do not declare collective rotation complete while any required role,
 ownership reference or handoff remains unresolved.
@@ -300,8 +309,40 @@ Keep the same target title on retries.
 
 If either date is unavailable, report the gap and leave the rename pending.
 
-Unpin the predecessor when authorized. Preserve its transcript and link.
-Archival and deletion require separate scope.
+Preserve each predecessor transcript and link. For coordinated rotations,
+include archival of replaced threads and the applicable section changes
+in the rotation scope. Respect narrower instructions and report withheld
+steps. Standalone archival still requires separate permission. Never
+delete a conversation as part of rotation.
+
+## Rebuild the project sidebar after transfer
+
+Use the verified predecessor and successor IDs. Keep the old layout during
+preparation. Serialize sidebar edits and reconcile each saved result before
+the next dependent change.
+
+- **All.** Unpin replaced threads and archive finished predecessors.
+  Recheck the old custom section by ID against the captured roster.
+  Remove it only if it belongs exclusively to this rotation, contains
+  no projects or unrelated items and has no unexplained changes. Archival
+  can leave stale member keys. Deleting a section alone leaves chats active.
+  Verify its removal, then create one fresh section named for the saved
+  project if there are children. Record the returned ID alongside the project ID
+  in the existing coordination record and handoff.
+  If there was no old section, create directly. On ambiguous ownership,
+  preserve the section and hold replacement. On resume reuse an already
+  verified replacement, even if it has the same name as its predecessor.
+- **Parent only.** Replace the parent pin and archive only the outgoing
+  parent. Preserve the children's section, membership and order.
+- **Child only.** Replace that child's entry in place and archive only
+  its finished predecessor. Preserve the parent pin and siblings. If
+  there was no section, create one for the project and place the new
+  child there. Leave other owners outside the change scope.
+
+For all and parent rotations the new parent must archive the outgoing
+parent only after the final handoff check below. Never archive a running
+turn. Defer any other unfinished predecessor until its work has ended.
+Do not let closure of the outgoing parent block sending the handoff.
 
 Use supported sidebar controls by chat ID and host. Resolve the current
 application interface for pinning and unpinning. Do not assume a sidebar
@@ -309,9 +350,13 @@ section identifier from an earlier application version.
 
 For coordinated organizations, the final sidebar state is:
 
-- The active parent is pinned.
-- Active service owners are unpinned.
-- Closed predecessors are unpinned.
+- Only the active parent among the project's rotating roles is pinned.
+  Move it directly to Pinned, outside the custom section.
+- Active service owners are unpinned. For a full rotation place exactly
+  the successor children in the new section in ownership directory order.
+  Check the resulting order since moves may prepend entries.
+- Replaced predecessors are unpinned, archived and absent from active
+  sections. Verify their IDs in archived history on the correct host.
 - Unrelated sidebar entries retain their titles, placement and archive state.
 
 Do not pin a service owner during rotation, including temporary preparation.
@@ -319,8 +364,16 @@ Do not pin a service owner during rotation, including temporary preparation.
 After authorized changes, read back the title and actual sidebar membership
 of every affected conversation.
 
-If a sidebar operation fails or loses confirmation, re-read state when
-the connection recovers and retry only the missing authorized operation.
+Compare the current Pinned section's item keys with pinnedThreads and
+any available pinnedIndex. Check custom membership independently. Resolve
+host and thread identity against the project roster. Missing fields or
+omission from recent results alone cannot prove an unpin. If a save is
+pending or confirmation is lost, allow it to settle and refresh once.
+Retry only a confirmed missing authorized change. If an accepted pin is
+absent from readback or the desktop and API disagree, report verification
+as inconclusive and record any user-visible confirmation separately.
+Leave the requested layout in place. Do not toggle pins, reorder unrelated
+items, create duplicate sections or repeat a transfer to force confirmation.
 
 Keep conversations accessible for recovery. Report unverified sidebar
 changes separately from verified ownership transfers.
@@ -328,9 +381,10 @@ changes separately from verified ownership transfers.
 ## Mark all Codex threads as read
 
 For parent and complete organization rotations, the new parent alone owns
-read cleanup and the completion report. After verified transfer and closure,
-the old parent sends one authorized handoff to the new parent with its own
-host, thread and rotation turn IDs, the predecessor list, report details
+read cleanup and the completion report. After verified transfer and the
+closure steps possible before the outgoing turn ends, the old parent
+sends one authorized handoff to the new parent with its own host, thread
+and rotation turn IDs, the predecessor list, section IDs, pending checks
 and exact cleanup scope. It then ends that turn with a final message stating
 that transfer is complete and cleanup is pending. It must not clear reads,
 wait for a reply or send further messages.
@@ -342,6 +396,11 @@ and successful turn completion before starting cleanup. An idle chat, title
 change or earlier reply is insufficient. If handoff is unavailable, the wait
 expires or evidence is missing, leave cleanup pending for the new parent.
 Resume there from this check without repeating transfer or widening authority.
+
+After both checks pass, the new parent archives the old parent and verifies
+archived membership before read cleanup. A pending sidebar check remains
+separate from a completed ownership transfer. Report unresolved placement
+without blocking independent authorized cleanup.
 
 For standalone and service-owner-only rotations, the rotating chat retains
 cleanup responsibility. In every mode, the cleanup owner performs the
@@ -374,8 +433,10 @@ For collective rotation, provide the complete mapping:
 | Role | Previous chat | Active chat | Model | Effort | Sidebar | Handoff |
 |---|---|---|---|---|---|---|
 
-Include model changes, ownership verification, preserved obligations,
-remaining budgets, active jobs and any incomplete closure or sidebar work.
+Report old and new section IDs, child order, pin evidence and archive
+verification for affected roles. Include model changes, ownership verification,
+preserved obligations, remaining budgets, active jobs and any incomplete
+closure or sidebar work.
 State whether all Codex threads were verified read and identify any gaps.
 
 Distinguish prepared successors, transferred ownership and completed
